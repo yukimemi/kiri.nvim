@@ -6,6 +6,14 @@
 
 An asynchronous, progressive Neovim frontend for the [kiri](https://github.com/yukimemi/kiri) native search engine. One lazily-started Rust worker per Neovim instance serves file and custom-item pickers over versioned MessagePack stdio. Windows, Linux and macOS share the same matcher, sorter, configuration and selection history as the terminal CLI.
 
+![kiri.nvim demo](vhs/demo.gif)
+
+The demo shows file filtering, match highlighting, navigation, romaji-to-Japanese
+search with Migemo, and custom item selection.
+
+Regenerate it with `bash vhs/regen.sh` (Docker required; use WSL on Windows),
+or run the **Regenerate demo GIF** workflow. No credentials are needed to record the demo.
+
 ## Installation
 
 Install the `kiri` executable separately. From a local checkout of the Rust repository:
