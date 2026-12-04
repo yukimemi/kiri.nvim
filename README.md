@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="kiri.nvim — Cut through the noise." width="360"></p>
+
 # kiri.nvim (霧)
 
 > Cut through the noise.
