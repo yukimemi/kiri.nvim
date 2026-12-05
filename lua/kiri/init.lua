@@ -6,7 +6,7 @@ local api = vim.api
 local uv = vim.uv or vim.loop
 local M = {}
 local ns = api.nvim_create_namespace("kiri")
-local settings = { bin = "kiri", preview = true }
+local settings = { bin = "kiri", preview = true, initial_mode = "insert" }
 local client, active
 local next_session = 0
 
@@ -456,17 +456,30 @@ local function open(source, action, opts)
       apply_layout(picker)
     end,
   })
-  local function map(lhs, fn)
-    vim.keymap.set({ "i", "n" }, lhs, fn, { buffer = picker.prompt_buf, silent = true, nowait = true })
+  local function map(lhs, fn, mode)
+    vim.keymap.set(mode or { "i", "n" }, lhs, fn, { buffer = picker.prompt_buf, silent = true, nowait = true })
   end
   map("<CR>", function()
     accept(picker)
   end)
-  for _, key in ipairs({ "<Esc>", "<C-c>" }) do
-    map(key, function()
-      close(picker, true)
-    end)
-  end
+  map("<Esc>", "<Esc>", "i")
+  map("<Esc>", function()
+    close(picker, true)
+  end, "n")
+  map("<C-c>", function()
+    close(picker, true)
+  end)
+  map("q", function()
+    close(picker, true)
+  end, "n")
+  map("j", function()
+    navigate(picker, 1)
+  end, "n")
+  map("k", function()
+    navigate(picker, -1)
+  end, "n")
+  map("i", "i", "n")
+  map("a", "a", "n")
   for _, key in ipairs({ "<Down>", "<C-n>", "<C-j>", "<Tab>" }) do
     map(key, function()
       navigate(picker, 1)
@@ -512,7 +525,11 @@ local function open(source, action, opts)
     close(picker, false)
     return
   end
-  vim.cmd.startinsert({ bang = true })
+  if (opts.initial_mode or settings.initial_mode) == "normal" then
+    vim.cmd.stopinsert()
+  else
+    vim.cmd.startinsert({ bang = true })
+  end
 end
 
 ---Find files in opts.cwd (the current working directory by default).

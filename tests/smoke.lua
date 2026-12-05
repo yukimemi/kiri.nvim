@@ -35,9 +35,9 @@ local function wait_for_results(expected)
   )
 end
 
-local function press(key)
+local function press(key, mode)
   local prompt = assert(picker_buf("kiri_prompt"))
-  for _, map in ipairs(api.nvim_buf_get_keymap(prompt, "i")) do
+  for _, map in ipairs(api.nvim_buf_get_keymap(prompt, mode or "i")) do
     if map.lhs:lower() == key:lower() then
       map.callback()
       return
@@ -79,7 +79,95 @@ local function cursor_in(name)
   return vim.fn.fnamemodify(api.nvim_buf_get_name(0), ":t") == name
 end
 
+local child
+local function child_lua(code, ...)
+  return vim.rpcrequest(child, "nvim_exec_lua", code, { ... })
+end
+
+local function child_press(keys)
+  vim.rpcrequest(child, "nvim_input", keys)
+end
+
+local function child_mode(mode)
+  wait_for("child mode " .. mode, function()
+    return child_lua("return vim.api.nvim_get_mode().mode") == mode
+  end)
+end
+
+local function child_closed()
+  wait_for("child picker closed", function()
+    return child_lua("return vim.bo.filetype ~= 'kiri_prompt'")
+  end)
+end
+
+local function test_modes()
+  child = vim.fn.jobstart({ vim.v.progpath, "--headless", "--embed", "-u", "NONE" }, { rpc = true })
+  assert(child > 0)
+  child_lua(
+    [[
+    vim.opt.runtimepath:prepend(vim.fn.getcwd())
+    kiri = require("kiri")
+    kiri.setup(...)
+    function pick_mode(opts)
+      kiri.pick({ "first", "second", "third" }, function(item)
+        selected = item
+      end, opts)
+    end
+    pick_mode()
+  ]],
+    { bin = vim.env.KIRI_BIN or "kiri", config = root .. "/config.toml" }
+  )
+  child_mode("i")
+  child_press("jkiaq")
+  wait_for("insert text", function()
+    return child_lua("return vim.api.nvim_get_current_line()") == "jkiaq"
+  end)
+  child_press("<Esc>")
+  child_mode("n")
+  assert(child_lua("return vim.bo.filetype") == "kiri_prompt")
+  child_press("i")
+  child_mode("i")
+  child_press("<Esc>")
+  child_mode("n")
+  child_press("a")
+  child_mode("i")
+  child_press("<Esc><Esc>")
+  child_closed()
+
+  child_lua([[kiri.setup({ initial_mode = "normal" }); pick_mode({ sort = "index:asc" })]])
+  child_mode("n")
+  assert(child_lua("return vim.bo.filetype") == "kiri_prompt")
+  wait_for("child results", function()
+    return child_lua([[
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.bo[buf].filetype == "kiri_results" then
+          return vim.api.nvim_buf_get_lines(buf, 0, -1, false)[3] == "third"
+        end
+      end
+      error(vim.api.nvim_exec2("messages", { output = true }).output)
+    ]])
+  end)
+  child_mode("n")
+  child_press("jjk<CR>")
+  child_closed()
+  assert(child_lua("return selected") == "second", "normal navigation selected the wrong item")
+
+  child_lua([[pick_mode({ initial_mode = "insert" })]])
+  child_mode("i")
+  child_press("<C-c>")
+  child_closed()
+  child_lua([[kiri.setup({ initial_mode = "insert" }); pick_mode({ initial_mode = "normal" })]])
+  child_mode("n")
+  child_press("q")
+  child_closed()
+  child_lua([[pick_mode({ initial_mode = "normal" })]])
+  child_mode("n")
+  child_press("<C-c>")
+  child_closed()
+end
+
 local ok, err = xpcall(function()
+  test_modes()
   local first = { text = "same", payload = 1 }
   local second = { text = "same", payload = 2 }
   local selected
@@ -154,7 +242,7 @@ local ok, err = xpcall(function()
     local buf = preview_buf()
     return buf and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "// header"
   end)
-  press("<Esc>")
+  press("<Esc>", "n")
   assert(floats() == 0, "picker windows left open")
 
   -- A preview that arrives after its picker closed is dropped without error.
@@ -162,10 +250,14 @@ local ok, err = xpcall(function()
   wait_for("file result", function()
     return #results() == 1
   end)
-  press("<Esc>")
+  press("<C-c>")
   vim.wait(200)
   assert(floats() == 0 and preview_buf() == nil, "stale preview survived its picker")
 end, debug.traceback)
+if child then
+  pcall(child_lua, "require('kiri').shutdown()")
+  vim.fn.jobstop(child)
+end
 kiri.shutdown()
 vim.fn.delete(root, "rf")
 if not ok then
