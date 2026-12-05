@@ -4,7 +4,7 @@
 
 > Cut through the noise.
 
-An asynchronous, progressive Neovim frontend for the [kiri](https://github.com/yukimemi/kiri) native search engine. One lazily-started Rust worker per Neovim instance serves file and custom-item pickers over versioned MessagePack stdio. Windows, Linux and macOS share the same matcher, sorter, configuration and selection history as the terminal CLI.
+An asynchronous, progressive Neovim frontend for the [kiri](https://github.com/yukimemi/kiri) native search engine. One lazily-started Rust worker per Neovim instance serves file, live grep and custom-item pickers over versioned MessagePack stdio. Windows, Linux and macOS share the same matcher, sorter, configuration and selection history as the terminal CLI.
 
 ![kiri.nvim demo](vhs/demo.gif)
 
@@ -16,7 +16,7 @@ or run the **Regenerate demo GIF** workflow. No credentials are needed to record
 
 ## Installation
 
-Install the `kiri` executable separately. From a local checkout of the Rust repository:
+Install the `kiri` executable separately; this plugin requires a `kiri` release that speaks protocol version 2 (live grep and preview). An older worker fails at startup with `incompatible kiri protocol version`. From a local checkout of the Rust repository:
 
 ```sh
 cargo install --path crates/kiri-cli --locked
@@ -50,6 +50,27 @@ require("kiri").files({ cwd = vim.fn.getcwd(), matcher = "fuzzy_migemo" })
 
 Run `:KiriFiles` or `:KiriFiles {directory}`. Use `<C-n>` / `<C-p>` or arrow keys to navigate, `<CR>` to select, and `<Esc>` to cancel. The worker is not started by default until the first picker and remains alive until Neovim exits.
 
+### Live grep
+
+```lua
+require("kiri").grep({ cwd = vim.fn.getcwd(), query = "TODO", matcher = "fuzzy_migemo" })
+```
+
+Run `:KiriGrep` or `:KiriGrep {directory}`. File contents are searched as you type; every hit is a line shown as `path:line: text` with the matched text highlighted. `<CR>` opens the file at the hit's line and column. With `matcher = "regex"` the query is a regular expression, with a Migemo matcher (`migemo`, `fuzzy_migemo`, `exact_migemo`) romaji such as `giji` also finds Japanese text such as 議事録, and with `fuzzy` or `exact` it is a literal substring. Smart case applies unless `case_sensitive` is set. Grep ignores hidden files and respects ignore files like the files picker (`hidden`, `respect_ignore`), stops after `limit` hits, and selections are never recorded in history. Matcher, case and result limit can also be set per picker in the engine configuration (`[pickers.grep]`).
+
+Options: `cwd`, `query`, `matcher`, `case_sensitive`, `limit`, `hidden`, `respect_ignore`, `preview`, `title`.
+
+### Preview
+
+The files and grep pickers show a floating preview of the selected file to the right of the list. A grep hit is previewed centered on its line (highlighted); a file is previewed from the top. The preview is requested asynchronously from the worker after a short pause (about 30 ms), so typing and navigation never wait for it, and a preview that arrives after the selection changed or the picker closed is discarded. Binary files and unreadable files show a placeholder, and `…` marks content that continues past the window.
+
+| Key (in the prompt) | Action |
+| --- | --- |
+| `<M-p>` | Toggle the preview |
+| `<C-d>` / `<C-u>` | Scroll the preview down / up |
+
+The preview is on by default. Disable it globally with `setup({ preview = false })` or per picker with `preview = false`. It is hidden automatically while the editor is narrower than 100 columns and returns when the editor is widened. Custom item pickers (`pick()`) never show a preview.
+
 Custom items preserve their identity, even with duplicate labels:
 
 ```lua
@@ -70,6 +91,8 @@ For the standalone Neovim tests, clone mini.nvim into `deps/mini.nvim` and run:
 
 ```sh
 nvim -u NONE -l scripts/run_tests.lua tests/test_startup.lua
+nvim -u NONE -l scripts/run_tests.lua tests/test_layout.lua
+nvim -u NONE -l scripts/run_tests.lua tests/test_preview.lua
 ```
 
 For the end-to-end smoke test, first build the Rust worker in the separate `kiri` repository, then put its executable on PATH or set `KIRI_BIN` to its absolute path:
@@ -78,4 +101,4 @@ For the end-to-end smoke test, first build the Rust worker in the separate `kiri
 nvim --headless -u NONE --cmd "set rtp+=." -l tests/smoke.lua
 ```
 
-The latter exercises real IPC, query revisions, custom item identity, Unicode file selection and worker shutdown; it does not require a Rust checkout on the plugin runtimepath.
+The latter exercises real IPC, query revisions, custom item identity, Unicode file selection, live grep (including a Migemo query and opening a hit at its line and column), preview events and worker shutdown; it does not require a Rust checkout on the plugin runtimepath.
