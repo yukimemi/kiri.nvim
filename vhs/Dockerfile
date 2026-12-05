@@ -10,8 +10,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 ARG RUST_VERSION=1.100.0
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}"
 ENV PATH="/root/.cargo/bin:${PATH}"
-# kiri has no published release yet. This revision speaks protocol VERSION=1.
-ARG KIRI_REV=e84fb39b689df34d25edf2829afb18971d68c067
+# kiri v0.2.0 speaks protocol VERSION=2, required by the Neovim frontend.
+ARG KIRI_REV=daaa056225c76d14d8d12e5c6b8eaba3752f1ab6
 RUN git init /tmp/kiri && git -C /tmp/kiri fetch --depth=1 https://github.com/yukimemi/kiri.git "${KIRI_REV}" \
     && git -C /tmp/kiri checkout --detach FETCH_HEAD \
     && cargo +${RUST_VERSION} install --path /tmp/kiri/crates/kiri-cli --locked --root /usr/local
