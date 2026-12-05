@@ -42,13 +42,26 @@ For a local checkout, use your plugin manager's `dir` option or append the plugi
 require("kiri").setup({
   bin = "kiri", -- executable on PATH, or an absolute path
   prewarm = false,
+  initial_mode = "insert", -- or "normal"
   -- config = "/path/to/config.toml",
 })
 
 require("kiri").files({ cwd = vim.fn.getcwd(), matcher = "fuzzy_migemo" })
 ```
 
-Run `:KiriFiles` or `:KiriFiles {directory}`. Use `<C-n>` / `<C-p>` or arrow keys to navigate, `<CR>` to select, and `<Esc>` to cancel. The worker is not started by default until the first picker and remains alive until Neovim exits.
+Run `:KiriFiles` or `:KiriFiles {directory}`. The worker is not started by default until the first picker and remains alive until Neovim exits.
+
+Pickers start in Insert mode by default. Set `initial_mode = "normal"` in `setup()` or in any picker's options to start in Normal mode instead.
+
+| Key | Insert mode | Normal mode |
+| --- | --- | --- |
+| `<Esc>` | Enter Normal mode | Close picker |
+| `<C-c>` | Close picker | Close picker |
+| `j` / `k` | Type characters | Navigate down / up |
+| `i` / `a` | Type characters | Enter Insert mode |
+| `q` | Type character | Close picker |
+| `<C-n>` / `<C-p>` or arrows | Navigate | Navigate |
+| `<CR>` | Select | Select |
 
 ### Live grep
 
@@ -58,7 +71,7 @@ require("kiri").grep({ cwd = vim.fn.getcwd(), query = "TODO", matcher = "fuzzy_m
 
 Run `:KiriGrep` or `:KiriGrep {directory}`. File contents are searched as you type; every hit is a line shown as `path:line: text` with the matched text highlighted. `<CR>` opens the file at the hit's line and column. With `matcher = "regex"` the query is a regular expression, with a Migemo matcher (`migemo`, `fuzzy_migemo`, `exact_migemo`) romaji such as `giji` also finds Japanese text such as 議事録, and with `fuzzy` or `exact` it is a literal substring. Smart case applies unless `case_sensitive` is set. Grep ignores hidden files and respects ignore files like the files picker (`hidden`, `respect_ignore`), stops after `limit` hits, and selections are never recorded in history. Matcher, case and result limit can also be set per picker in the engine configuration (`[pickers.grep]`).
 
-Options: `cwd`, `query`, `matcher`, `case_sensitive`, `limit`, `hidden`, `respect_ignore`, `preview`, `title`.
+Options: `cwd`, `query`, `matcher`, `case_sensitive`, `limit`, `hidden`, `respect_ignore`, `preview`, `title`, `initial_mode`.
 
 ### Preview
 
