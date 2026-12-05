@@ -3,7 +3,7 @@ local M = {}
 local Client = {}
 Client.__index = Client
 
-local VERSION = 1
+local VERSION = 2
 local MAX_FRAME_SIZE = 16 * 1024 * 1024
 
 -- Each pipe read can end anywhere in a header or payload, or contain many

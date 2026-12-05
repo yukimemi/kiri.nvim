@@ -1,8 +1,12 @@
 local transport = require("kiri.worker")
+local layout = require("kiri.layout")
+local location = require("kiri.location")
+local preview = require("kiri.preview")
 local api = vim.api
+local uv = vim.uv or vim.loop
 local M = {}
 local ns = api.nvim_create_namespace("kiri")
-local settings = { bin = "kiri" }
+local settings = { bin = "kiri", preview = true }
 local client, active
 local next_session = 0
 
@@ -36,7 +40,13 @@ local function close(picker, tell_worker)
   if api.nvim_get_current_win() == picker.prompt_win then
     vim.cmd.stopinsert()
   end
-  for _, win in ipairs({ picker.prompt_win, picker.list_win }) do
+  if picker.preview_timer then
+    picker.preview_timer:stop()
+    picker.preview_timer:close()
+    picker.preview_timer = nil
+  end
+  picker.preview_pending = nil
+  for _, win in ipairs({ picker.prompt_win, picker.list_win, picker.preview_win or -1 }) do
     if api.nvim_win_is_valid(win) then
       api.nvim_win_close(win, true)
     end
@@ -117,12 +127,139 @@ local function schedule_render(picker)
   end)
 end
 
+local function preview_valid(picker)
+  return not picker.closed and picker.preview_win ~= nil and api.nvim_win_is_valid(picker.preview_win)
+end
+
+-- Ask for the selected hit's preview after a short debounce. A selection change
+-- invalidates the pending request immediately, so a late reply for the previous
+-- selection is dropped instead of flashing on screen.
+local function update_preview(picker)
+  if not preview_valid(picker) then
+    return
+  end
+  local selected = picker.results[picker.index]
+  local key = selected and preview.key(selected)
+  if key == picker.preview_key then
+    return
+  end
+  picker.preview_key = key
+  picker.preview_pending = nil
+  if picker.preview_timer then
+    picker.preview_timer:stop()
+  end
+  if not selected then
+    preview.clear(picker.preview_win)
+    return
+  end
+  picker.preview_timer = picker.preview_timer or uv.new_timer()
+  picker.preview_timer:start(
+    preview.DEBOUNCE_MS,
+    0,
+    vim.schedule_wrap(function()
+      if picker.preview_key ~= key or not preview_valid(picker) then
+        return
+      end
+      local height = api.nvim_win_get_height(picker.preview_win)
+      local id = request(picker, preview.request(selected, height))
+      if id then
+        picker.preview_pending = { request_id = id, key = key }
+      end
+    end)
+  )
+end
+
+local function close_preview(picker)
+  if picker.preview_win and api.nvim_win_is_valid(picker.preview_win) then
+    api.nvim_win_close(picker.preview_win, true)
+  end
+  picker.preview_win = nil
+  picker.preview_key = nil
+  picker.preview_pending = nil
+  if picker.preview_timer then
+    picker.preview_timer:stop()
+  end
+end
+
+local function window_opts(win)
+  vim.wo[win].wrap = false
+  vim.wo[win].number = false
+  vim.wo[win].relativenumber = false
+  vim.wo[win].signcolumn = "no"
+  vim.wo[win].foldcolumn = "0"
+end
+
+local function place(win, geometry)
+  if win and api.nvim_win_is_valid(win) then
+    api.nvim_win_set_config(win, {
+      relative = "editor",
+      row = geometry.row,
+      col = geometry.col,
+      width = geometry.width,
+      height = geometry.height,
+    })
+  end
+end
+
+-- Position every picker window for the current editor size. The preview window
+-- exists only while the editor is wide enough and the preview is enabled.
+local function apply_layout(picker)
+  if picker.closed then
+    return
+  end
+  local geometry =
+    layout.compute(vim.o.columns, vim.o.lines, vim.o.cmdheight, picker.previewable and picker.show_preview)
+  place(picker.prompt_win, geometry.prompt)
+  place(picker.list_win, geometry.list)
+  if geometry.preview then
+    if not (picker.preview_win and api.nvim_win_is_valid(picker.preview_win)) then
+      local buf = api.nvim_create_buf(false, true)
+      vim.bo[buf].bufhidden = "wipe"
+      vim.bo[buf].swapfile = false
+      picker.preview_win = api.nvim_open_win(buf, false, {
+        relative = "editor",
+        row = geometry.preview.row,
+        col = geometry.preview.col,
+        width = geometry.preview.width,
+        height = geometry.preview.height,
+        style = "minimal",
+        border = "rounded",
+        focusable = false,
+        title = " Preview ",
+      })
+      window_opts(picker.preview_win)
+      vim.wo[picker.preview_win].winhighlight = "NormalFloat:NormalFloat"
+      picker.preview_key = nil
+    end
+    place(picker.preview_win, geometry.preview)
+  else
+    close_preview(picker)
+  end
+  render(picker)
+  update_preview(picker)
+end
+
 local function on_event(event)
   local picker = active
   if event.type == "error" then
+    local pending = picker and picker.preview_pending
+    if pending and event.request_id == pending.request_id then
+      picker.preview_pending = nil
+      if preview_valid(picker) then
+        preview.render(picker.preview_win, { path = "", lines = {}, error = event.message })
+      end
+      return
+    end
     notify(event.message)
     if picker and event.request_id == picker.open_request then
       close(picker, false)
+    end
+    return
+  end
+  if event.type == "preview" then
+    if preview.accepts(picker, event) and preview_valid(picker) then
+      picker.preview_pending = nil
+      preview.render(picker.preview_win, event.preview)
     end
     return
   end
@@ -151,6 +288,7 @@ local function on_event(event)
     picker.selected_id = selected.id
   end
   render(picker)
+  update_preview(picker)
 end
 
 local function connect()
@@ -185,6 +323,12 @@ local function sync_query(picker)
   picker.results = {}
   picker.matching = true
   picker.matched = 0
+  if picker.grep then
+    -- Grep candidate ids belong to one search; the next query starts over.
+    picker.selected_id = nil
+    picker.index = 1
+    picker.top = 1
+  end
   picker.error = nil
   request(picker, { type = "query", revision = picker.revision, query = query })
   schedule_render(picker)
@@ -199,6 +343,7 @@ local function navigate(picker, delta)
   picker.index = math.max(1, math.min(count, picker.index + delta))
   picker.selected_id = picker.results[picker.index].id
   render(picker)
+  update_preview(picker)
 end
 
 local function accept(picker)
@@ -214,7 +359,7 @@ local function accept(picker)
     request(picker, { type = "accept", values = { selected.value } })
   end
   close(picker, true)
-  local ok, err = pcall(picker.action, selected.value)
+  local ok, err = pcall(picker.action, selected.value, selected)
   if not ok then
     notify(tostring(err))
   end
@@ -225,14 +370,6 @@ local function buffer()
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].swapfile = false
   return buf
-end
-
-local function window_opts(win)
-  vim.wo[win].wrap = false
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].foldcolumn = "0"
 end
 
 local function open(source, action, opts)
@@ -250,6 +387,9 @@ local function open(source, action, opts)
     client = connection,
     origin = api.nvim_get_current_win(),
     files = source.type == "files",
+    previewable = source.type ~= "items",
+    grep = source.type == "grep",
+    show_preview = opts.preview == nil and settings.preview ~= false or opts.preview == true,
     action = action,
     query = query,
     revision = 0,
@@ -264,16 +404,14 @@ local function open(source, action, opts)
     list_buf = buffer(),
   }
   active = picker
-  local width = math.max(1, math.min(100, math.floor(vim.o.columns * 0.8), vim.o.columns - 4))
-  local height = math.max(1, math.min(20, math.floor((vim.o.lines - vim.o.cmdheight - 5) * 0.6)))
-  local col = math.floor((vim.o.columns - width - 2) / 2)
-  local row = math.max(0, math.floor((vim.o.lines - vim.o.cmdheight - height - 5) / 2))
+  local geometry =
+    layout.compute(vim.o.columns, vim.o.lines, vim.o.cmdheight, picker.previewable and picker.show_preview)
   picker.list_win = api.nvim_open_win(picker.list_buf, false, {
     relative = "editor",
-    row = row + 3,
-    col = col,
-    width = width,
-    height = height,
+    row = geometry.list.row,
+    col = geometry.list.col,
+    width = geometry.list.width,
+    height = geometry.list.height,
     style = "minimal",
     border = "rounded",
     focusable = false,
@@ -281,9 +419,9 @@ local function open(source, action, opts)
   })
   picker.prompt_win = api.nvim_open_win(picker.prompt_buf, true, {
     relative = "editor",
-    row = row,
-    col = col,
-    width = width,
+    row = geometry.prompt.row,
+    col = geometry.prompt.col,
+    width = geometry.prompt.width,
     height = 1,
     style = "minimal",
     border = "rounded",
@@ -312,6 +450,12 @@ local function open(source, action, opts)
       end)
     end,
   })
+  api.nvim_create_autocmd("VimResized", {
+    group = picker.group,
+    callback = function()
+      apply_layout(picker)
+    end,
+  })
   local function map(lhs, fn)
     vim.keymap.set({ "i", "n" }, lhs, fn, { buffer = picker.prompt_buf, silent = true, nowait = true })
   end
@@ -333,9 +477,28 @@ local function open(source, action, opts)
       navigate(picker, -1)
     end)
   end
-  render(picker)
+  if picker.previewable then
+    map("<M-p>", function()
+      picker.show_preview = not picker.show_preview
+      apply_layout(picker)
+    end)
+    for _, key in ipairs({ "<C-d>", "<C-u>" }) do
+      map(key, function()
+        if preview_valid(picker) then
+          api.nvim_win_call(picker.preview_win, function()
+            vim.cmd.normal({ args = { vim.keycode(key) }, bang = true })
+          end)
+        end
+      end)
+    end
+  end
+  apply_layout(picker)
   local search = {}
-  for _, key in ipairs({ "matcher", "case_sensitive", "sort", "empty_query_sort", "limit", "history_weight" }) do
+  local keys = { "matcher", "case_sensitive", "sort", "empty_query_sort", "limit", "history_weight" }
+  if source.type == "grep" then
+    keys = { "matcher", "case_sensitive", "limit" }
+  end
+  for _, key in ipairs(keys) do
     search[key] = opts[key]
   end
   picker.open_request = request(picker, {
@@ -364,6 +527,29 @@ function M.files(opts)
     end
     vim.bo[buf].buflisted = true
     api.nvim_set_current_buf(buf)
+  end, opts)
+end
+
+---Search file contents under opts.cwd (the current working directory by
+---default) as you type. Accepting a hit opens the file at the hit's position.
+function M.grep(opts)
+  opts = vim.tbl_extend("keep", opts or {}, { title = "Grep" })
+  local root = vim.fn.fnamemodify(opts.cwd or vim.fn.getcwd(), ":p")
+  local files = { hidden = opts.hidden, respect_ignore = opts.respect_ignore }
+  open({ type = "grep", root = root, options = next(files) and files or nil }, function(path, hit)
+    local buf = vim.fn.bufadd(path)
+    if buf == 0 then
+      error("cannot open " .. path)
+    end
+    vim.bo[buf].buflisted = true
+    api.nvim_set_current_buf(buf)
+    local position = location.cursor(hit.line, hit.column, api.nvim_buf_line_count(buf), function(row)
+      return api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
+    end)
+    if position then
+      api.nvim_win_set_cursor(0, position)
+      vim.cmd.normal({ args = { "zvzz" }, bang = true })
+    end
   end, opts)
 end
 
