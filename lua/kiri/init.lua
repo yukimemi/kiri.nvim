@@ -135,19 +135,20 @@ local function preview_valid(picker)
   return not picker.closed and picker.preview_win ~= nil and api.nvim_win_is_valid(picker.preview_win)
 end
 
--- Debounce changes to the selection or preview height. Invalidate the pending
--- request immediately so a reply for the previous hit or size cannot flash.
+-- Debounce selection changes and preview growth. Keep the larger slice on
+-- shrink, and discard replies for a superseded hit or requested height.
 local function update_preview(picker)
   if not preview_valid(picker) then
     return
   end
   local selected = picker.results[picker.index]
   local height = api.nvim_win_get_height(picker.preview_win)
-  local key = selected and (preview.key(selected) .. "\0" .. height)
-  if key == picker.preview_key then
+  local key = selected and preview.key(selected)
+  if key == picker.preview_key and (not key or height <= picker.preview_requested_height) then
     return
   end
   picker.preview_key = key
+  picker.preview_requested_height = height
   picker.preview_pending = nil
   if picker.preview_timer then
     picker.preview_timer:stop()
@@ -161,7 +162,7 @@ local function update_preview(picker)
     preview.DEBOUNCE_MS,
     0,
     vim.schedule_wrap(function()
-      if picker.preview_key ~= key or not preview_valid(picker) then
+      if picker.preview_key ~= key or picker.preview_requested_height ~= height or not preview_valid(picker) then
         return
       end
       local id = request(picker, preview.request(selected, height))
@@ -178,6 +179,7 @@ local function close_preview(picker)
   end
   picker.preview_win = nil
   picker.preview_key = nil
+  picker.preview_requested_height = nil
   picker.preview_pending = nil
   if picker.preview_timer then
     picker.preview_timer:stop()

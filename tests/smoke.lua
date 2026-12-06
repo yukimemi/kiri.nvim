@@ -350,8 +350,19 @@ local ok, err = xpcall(function()
     return api.nvim_buf_line_count(assert(preview_buf())) >= grown_height
   end)
   assert(api.nvim_win_get_cursor(preview_win)[1] == scrolled_row, "preview resize reset the scroll position")
-  press("<C-c>")
+  local expanded_count = api.nvim_buf_line_count(assert(preview_buf()))
+  api.nvim_win_call(preview_win, function()
+    vim.cmd.normal({ args = { "G" }, bang = true })
+  end)
+  local expanded_row = api.nvim_win_get_cursor(preview_win)[1]
+  assert(expanded_row > old_count, "preview did not scroll beyond the original slice")
   vim.o.lines = 40
+  api.nvim_exec_autocmds("VimResized", {})
+  assert(not vim.wait(200, function()
+    return api.nvim_buf_line_count(assert(preview_buf())) < expanded_count
+  end, 10), "shrinking the preview discarded loaded lines")
+  assert(api.nvim_win_get_cursor(preview_win)[1] == expanded_row, "shrinking the preview reset the scroll position")
+  press("<C-c>")
 
   -- A preview that arrives after its picker closed is dropped without error.
   kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact" })
