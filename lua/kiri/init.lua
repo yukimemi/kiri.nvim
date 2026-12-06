@@ -135,15 +135,15 @@ local function preview_valid(picker)
   return not picker.closed and picker.preview_win ~= nil and api.nvim_win_is_valid(picker.preview_win)
 end
 
--- Ask for the selected hit's preview after a short debounce. A selection change
--- invalidates the pending request immediately, so a late reply for the previous
--- selection is dropped instead of flashing on screen.
+-- Debounce changes to the selection or preview height. Invalidate the pending
+-- request immediately so a reply for the previous hit or size cannot flash.
 local function update_preview(picker)
   if not preview_valid(picker) then
     return
   end
   local selected = picker.results[picker.index]
-  local key = selected and preview.key(selected)
+  local height = api.nvim_win_get_height(picker.preview_win)
+  local key = selected and (preview.key(selected) .. "\0" .. height)
   if key == picker.preview_key then
     return
   end
@@ -164,7 +164,6 @@ local function update_preview(picker)
       if picker.preview_key ~= key or not preview_valid(picker) then
         return
       end
-      local height = api.nvim_win_get_height(picker.preview_win)
       local id = request(picker, preview.request(selected, height))
       if id then
         picker.preview_pending = { request_id = id, key = key }

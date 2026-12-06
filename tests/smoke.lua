@@ -7,6 +7,11 @@ local root = vim.fn.tempname()
 vim.fn.mkdir(root .. "/files", "p")
 vim.fn.writefile({ "[history]", "enabled = false" }, root .. "/config.toml")
 vim.fn.writefile({ "file contents" }, root .. "/files/日本語 file.txt")
+local long_file = {}
+for i = 1, 120 do
+  long_file[i] = "line " .. i
+end
+vim.fn.writefile(long_file, root .. "/files/long.txt")
 vim.fn.mkdir(root .. "/tree/src", "p")
 vim.fn.mkdir(root .. "/tree/docs", "p")
 vim.fn.writefile({ "// header", "", "fn needle() {}", "// end" }, root .. "/tree/src/main.rs")
@@ -324,6 +329,24 @@ local ok, err = xpcall(function()
   end)
   press("<Esc>", "n")
   assert(floats() == 0, "picker windows left open")
+
+  -- Expanding the editor must fetch enough preview lines for the same hit.
+  kiri.files({ cwd = root .. "/files", query = "long", matcher = "exact" })
+  wait_for("long file preview", function()
+    local buf = preview_buf()
+    return buf and api.nvim_buf_line_count(buf) >= 20
+  end)
+  local old_count = api.nvim_buf_line_count(assert(preview_buf()))
+  vim.o.lines = 80
+  api.nvim_exec_autocmds("VimResized", {})
+  local preview_win = vim.fn.bufwinid(assert(preview_buf()))
+  local grown_height = api.nvim_win_get_height(preview_win)
+  assert(grown_height > old_count, "preview resize did not grow beyond the first response")
+  wait_for("expanded preview contents", function()
+    return api.nvim_buf_line_count(assert(preview_buf())) >= grown_height
+  end)
+  press("<C-c>")
+  vim.o.lines = 40
 
   -- A preview that arrives after its picker closed is dropped without error.
   kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact" })
