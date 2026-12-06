@@ -8,6 +8,7 @@ local M = {}
 local ns = api.nvim_create_namespace("kiri")
 local settings = { bin = "kiri", preview = true, initial_mode = "insert" }
 local client, active
+local previous_select
 local next_session = 0
 
 local function notify(message)
@@ -58,6 +59,9 @@ local function close(picker, tell_worker)
   end
   if api.nvim_win_is_valid(picker.origin) then
     api.nvim_set_current_win(picker.origin)
+  end
+  if picker.on_cancel then
+    vim.schedule(picker.on_cancel)
   end
 end
 
@@ -358,6 +362,7 @@ local function accept(picker)
   if picker.files then
     request(picker, { type = "accept", values = { selected.value } })
   end
+  picker.on_cancel = nil
   close(picker, true)
   local ok, err = pcall(picker.action, selected.value, selected)
   if not ok then
@@ -372,9 +377,12 @@ local function buffer()
   return buf
 end
 
-local function open(source, action, opts)
+local function open(source, action, opts, on_cancel)
   local connection = connect()
   if not connection then
+    if on_cancel then
+      vim.schedule(on_cancel)
+    end
     return
   end
   if active then
@@ -391,6 +399,7 @@ local function open(source, action, opts)
     grep = source.type == "grep",
     show_preview = opts.preview == nil and settings.preview ~= false or opts.preview == true,
     action = action,
+    on_cancel = on_cancel,
     query = query,
     revision = 0,
     results = {},
@@ -570,29 +579,62 @@ function M.grep(opts)
   end, opts)
 end
 
----Pick from strings or { text = string, ... } tables. The callback receives
----the original item, not a serialized copy. Duplicate labels stay distinct.
-function M.pick(items, on_select, opts)
-  opts = opts or {}
-  assert(type(items) == "table", "kiri items must be a table")
-  assert(type(on_select) == "function", "kiri on_select must be a function")
+local function pick_items(items, format_item, on_select, opts, on_cancel)
   local wire, originals = {}, {}
   for i, item in ipairs(items) do
-    local text = type(item) == "table" and item.text or item
+    local text = format_item(item)
     assert(type(text) == "string", "kiri items must be strings or tables with a text field")
     local value = tostring(i)
     wire[i] = { text = text, value = value }
     originals[value] = item
   end
   open({ type = "items", items = wire }, function(value)
-    on_select(originals[value])
-  end, opts)
+    on_select(originals[value], tonumber(value))
+  end, opts, on_cancel)
+end
+
+---Pick from strings or { text = string, ... } tables. The callback receives
+---the original item, not a serialized copy. Duplicate labels stay distinct.
+function M.pick(items, on_select, opts)
+  assert(type(items) == "table", "kiri items must be a table")
+  assert(type(on_select) == "function", "kiri on_select must be a function")
+  pick_items(items, function(item)
+    return type(item) == "table" and item.text or item
+  end, function(item)
+    on_select(item)
+  end, opts or {})
+end
+
+---A vim.ui.select-compatible picker.
+function M.select(items, opts, on_choice)
+  opts = opts or {}
+  local function cancel()
+    on_choice(nil, nil)
+  end
+  if #items == 0 then
+    vim.schedule(cancel)
+    return
+  end
+  pick_items(items, opts.format_item or tostring, on_choice, {
+    title = opts.prompt or "Select one of:",
+    empty_query_sort = "index:asc",
+    limit = #items,
+  }, cancel)
 end
 
 ---Configure worker bootstrap. By default it starts on the first picker.
 function M.setup(opts)
   opts = opts or {}
   settings = vim.tbl_extend("force", settings, opts)
+  if opts.ui_select == true and vim.ui.select ~= M.select then
+    previous_select = vim.ui.select
+    vim.ui.select = M.select
+  elseif opts.ui_select == false and previous_select then
+    if vim.ui.select == M.select then
+      vim.ui.select = previous_select
+    end
+    previous_select = nil
+  end
   if settings.prewarm then
     vim.schedule(connect)
   end

@@ -43,6 +43,7 @@ require("kiri").setup({
   bin = "kiri", -- executable on PATH, or an absolute path
   prewarm = false,
   initial_mode = "insert", -- or "normal"
+  ui_select = false, -- opt in to replacing vim.ui.select
   -- config = "/path/to/config.toml",
 })
 
@@ -93,6 +94,22 @@ end, { sort = "alphabetical" })
 ```
 
 Matcher, sorter, file discovery and history settings are shared with kiri through teravars. See the [engine configuration](https://github.com/yukimemi/kiri#configuration). Per-picker options override the shared settings. The plugin and engine can be upgraded independently as long as their protocol versions match.
+
+### `vim.ui.select`
+
+Enable Kiri for Neovim's built-in selection UI (including LSP code actions and
+plugins using `vim.ui.select`):
+
+```lua
+require("kiri").setup({ ui_select = true })
+```
+
+Or use `require("kiri").select(items, opts, on_choice)` directly without
+replacing the global function. The picker honors `opts.prompt` and
+`opts.format_item`, returns the original item and its one-based index, and
+calls `on_choice(nil, nil)` when dismissed. Empty lists are cancelled without
+starting a worker. Use `setup({ ui_select = false })` to restore the previous
+selection UI.
 
 ## Development
 

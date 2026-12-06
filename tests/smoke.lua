@@ -183,6 +183,62 @@ local ok, err = xpcall(function()
   press("<CR>")
   assert(selected == second, "custom picker lost the selected item's identity")
 
+  local original_select = vim.ui.select
+  kiri.setup({ ui_select = true })
+  local choices = { first, "別の候補", second, false }
+  local calls = {}
+  local function chosen(item, index)
+    calls[#calls + 1] = { item = item, index = index }
+  end
+  local function select_items()
+    vim.ui.select(choices, {
+      prompt = "Choose an action",
+      format_item = function(item)
+        return type(item) == "table" and item.text or tostring(item)
+      end,
+    }, chosen)
+    wait_for_results({ "same", "別の候補", "same", "false" })
+  end
+  select_items()
+  assert(api.nvim_win_get_config(0).title[1][1]:find("Choose an action", 1, true))
+  press("<C-n>")
+  press("<C-n>")
+  press("<CR>")
+  assert(#calls == 1 and calls[1].item == second and calls[1].index == 3)
+  assert(floats() == 0)
+
+  select_items()
+  press("<C-n>")
+  press("<C-n>")
+  press("<C-n>")
+  press("<CR>")
+  assert(#calls == 2 and calls[2].item == false and calls[2].index == 4)
+
+  select_items()
+  press("<C-c>")
+  wait_for("cancel callback", function()
+    return #calls == 3
+  end)
+  assert(next(calls[3]) == nil and floats() == 0)
+
+  select_items()
+  api.nvim_win_close(0, true)
+  wait_for("window close callback", function()
+    return #calls == 4
+  end)
+  assert(next(calls[4]) == nil and floats() == 0)
+
+  select_items()
+  select_items()
+  wait_for("replaced picker callback", function()
+    return #calls == 5
+  end)
+  assert(next(calls[5]) == nil and floats() == 2)
+  press("<CR>")
+  assert(#calls == 6 and calls[6].item == first and calls[6].index == 1)
+  kiri.setup({ ui_select = false })
+  assert(vim.ui.select == original_select)
+
   kiri.files({ cwd = root .. "/files", matcher = "exact", query = "file" })
   wait_for_results({ "日本語 file.txt" })
   press("<CR>")
