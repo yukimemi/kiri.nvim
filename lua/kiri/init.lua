@@ -8,6 +8,8 @@ local M = {}
 local ns = api.nvim_create_namespace("kiri")
 local settings = { bin = "kiri", preview = true, initial_mode = "insert" }
 local client, active
+local last_picker
+local pending_resume, reopen_shared
 local previous_select
 local next_session = 0
 
@@ -15,18 +17,57 @@ local function notify(message)
   vim.notify(message, vim.log.levels.ERROR, { title = "kiri" })
 end
 
-local function request(picker, message)
-  message.session_id = picker.id
-  local id, err = picker.client:request(message)
+local function send(connection, message)
+  local id, err = connection:request(message)
   if not id then
     notify(err)
   end
   return id
 end
 
+local function request(picker, message)
+  message.session_id = picker.id
+  return send(picker.client, message)
+end
+
+local function selection_identity(item)
+  return item and { value = item.value, line = item.line, column = item.column } or nil
+end
+
+local function no_picker()
+  vim.notify("No picker to resume", vim.log.levels.INFO, { title = "kiri" })
+end
+
 local function close(picker, tell_worker)
   if picker.closed then
     return
+  end
+  if tell_worker and picker.open_request and picker.resume and not picker.error then
+    local state = picker.resume
+    local query = picker.query
+    if api.nvim_buf_is_valid(picker.prompt_buf) then
+      query = table.concat(api.nvim_buf_get_lines(picker.prompt_buf, 0, -1, false), " ")
+    end
+    state.opts.query = query
+    state.opts.preview = picker.show_preview
+    state.selected = query == picker.query and selection_identity(picker.resume_target or picker.results[picker.index])
+      or nil
+    last_picker = state
+    if picker.previewable then
+      local connection = picker.client
+      local wire = {
+        source = state.source,
+        query = query,
+        options = picker.search,
+        selected = state.selected,
+        preview = picker.show_preview,
+      }
+      connection:when_ready(function(enabled)
+        if enabled then
+          send(connection, { type = "save_resume", state = wire })
+        end
+      end)
+    end
   end
   picker.closed = true
   if active == picker then
@@ -245,7 +286,21 @@ end
 
 local function on_event(event)
   local picker = active
+  if event.type == "resume" then
+    if pending_resume and event.request_id == pending_resume.request_id then
+      pending_resume = nil
+      if type(event.state) == "table" then
+        reopen_shared(event.state)
+      else
+        no_picker()
+      end
+    end
+    return
+  end
   if event.type == "error" then
+    if pending_resume and event.request_id == pending_resume.request_id then
+      pending_resume = nil
+    end
     local pending = picker and picker.preview_pending
     if pending and event.request_id == pending.request_id then
       picker.preview_pending = nil
@@ -280,11 +335,20 @@ local function on_event(event)
   -- If the selected candidate was reranked, keep it selected by its ID.
   -- If it disappeared, use the closest row that is actually still visible.
   local found
+  local target = picker.resume_target
   for i, item in ipairs(picker.results) do
-    if item.id == picker.selected_id then
+    if target then
+      if item.value == target.value and item.line == target.line and item.column == target.column then
+        found = i
+        break
+      end
+    elseif item.id == picker.selected_id then
       found = i
       break
     end
+  end
+  if found or not (picker.discovering or picker.matching) then
+    picker.resume_target = nil
   end
   picker.index = found or math.max(1, math.min(picker.index, #picker.results))
   local selected = picker.results[picker.index]
@@ -303,6 +367,7 @@ local function connect()
     if active then
       close(active, false)
     end
+    pending_resume = nil
     client = nil
     notify(message)
   end)
@@ -323,6 +388,7 @@ local function sync_query(picker)
     return
   end
   picker.query = query
+  picker.resume_target = nil
   picker.revision = picker.revision + 1
   picker.results = {}
   picker.matching = true
@@ -344,6 +410,7 @@ local function navigate(picker, delta)
   if count == 0 then
     return
   end
+  picker.resume_target = nil
   picker.index = math.max(1, math.min(count, picker.index + delta))
   picker.selected_id = picker.results[picker.index].id
   render(picker)
@@ -377,7 +444,8 @@ local function buffer()
   return buf
 end
 
-local function open(source, action, opts, on_cancel)
+local function open(source, action, opts, on_cancel, resume_target)
+  pending_resume = nil
   local connection = connect()
   if not connection then
     if on_cancel then
@@ -400,6 +468,8 @@ local function open(source, action, opts, on_cancel)
     show_preview = opts.preview == nil and settings.preview ~= false or opts.preview == true,
     action = action,
     on_cancel = on_cancel,
+    resume = not on_cancel and { source = source, action = action, opts = vim.tbl_extend("force", {}, opts) } or nil,
+    resume_target = resume_target,
     query = query,
     revision = 0,
     results = {},
@@ -523,12 +593,13 @@ local function open(source, action, opts, on_cancel)
   for _, key in ipairs(keys) do
     search[key] = opts[key]
   end
+  picker.search = next(search) and search or nil
   picker.open_request = request(picker, {
     type = "open",
     revision = picker.revision,
     query = picker.query,
     source = source,
-    options = next(search) and search or nil,
+    options = picker.search,
   })
   if not picker.open_request then
     close(picker, false)
@@ -541,19 +612,101 @@ local function open(source, action, opts, on_cancel)
   end
 end
 
+local function resume_local()
+  if not last_picker then
+    no_picker()
+    return
+  end
+  open(last_picker.source, last_picker.action, last_picker.opts, nil, last_picker.selected)
+end
+
+---Reopen a file/grep search from the shared store, or a local custom picker.
+function M.resume()
+  pending_resume = nil
+  if active and active.resume then
+    close(active, true)
+  end
+  if last_picker and last_picker.source.type == "items" then
+    resume_local()
+    return
+  end
+  local connection = connect()
+  if not connection then
+    return
+  end
+  local pending = {}
+  pending_resume = pending
+  connection:when_ready(function(enabled)
+    if pending_resume ~= pending then
+      return
+    end
+    if enabled then
+      pending.request_id = send(connection, { type = "load_resume" })
+      if not pending.request_id then
+        pending_resume = nil
+      end
+    else
+      pending_resume = nil
+      resume_local()
+    end
+  end)
+end
+
+local function open_file(path)
+  local buf = vim.fn.bufadd(path)
+  if buf == 0 then
+    error("cannot open " .. path)
+  end
+  vim.bo[buf].buflisted = true
+  api.nvim_set_current_buf(buf)
+end
+
+local function open_hit(path, hit)
+  open_file(path)
+  local buf = api.nvim_get_current_buf()
+  local position = location.cursor(hit.line, hit.column, api.nvim_buf_line_count(buf), function(row)
+    return api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
+  end)
+  if position then
+    api.nvim_win_set_cursor(0, position)
+    vim.cmd.normal({ args = { "zvzz" }, bang = true })
+  end
+end
+
+reopen_shared = function(state)
+  local source = state.source
+  local opts = {}
+  for key, value in pairs(state.options or {}) do
+    if value ~= vim.NIL then
+      opts[key] = value
+    end
+  end
+  opts.query = state.query
+  if type(state.preview) == "boolean" then
+    opts.preview = state.preview
+  end
+  local selected
+  if type(state.selected) == "table" then
+    selected = {
+      value = state.selected.value,
+      line = type(state.selected.line) == "number" and state.selected.line or nil,
+      column = type(state.selected.column) == "number" and state.selected.column or nil,
+    }
+  end
+  if source.type == "grep" then
+    opts.title = "Grep"
+    open(source, open_hit, opts, nil, selected)
+  else
+    open(source, open_file, opts, nil, selected)
+  end
+end
+
 ---Find files in opts.cwd (the current working directory by default).
 function M.files(opts)
   opts = opts or {}
   local root = vim.fn.fnamemodify(opts.cwd or vim.fn.getcwd(), ":p")
   local files = { hidden = opts.hidden, respect_ignore = opts.respect_ignore }
-  open({ type = "files", root = root, options = next(files) and files or nil }, function(path)
-    local buf = vim.fn.bufadd(path)
-    if buf == 0 then
-      error("cannot open " .. path)
-    end
-    vim.bo[buf].buflisted = true
-    api.nvim_set_current_buf(buf)
-  end, opts)
+  open({ type = "files", root = root, options = next(files) and files or nil }, open_file, opts)
 end
 
 ---Search file contents under opts.cwd (the current working directory by
@@ -562,21 +715,7 @@ function M.grep(opts)
   opts = vim.tbl_extend("keep", opts or {}, { title = "Grep" })
   local root = vim.fn.fnamemodify(opts.cwd or vim.fn.getcwd(), ":p")
   local files = { hidden = opts.hidden, respect_ignore = opts.respect_ignore }
-  open({ type = "grep", root = root, options = next(files) and files or nil }, function(path, hit)
-    local buf = vim.fn.bufadd(path)
-    if buf == 0 then
-      error("cannot open " .. path)
-    end
-    vim.bo[buf].buflisted = true
-    api.nvim_set_current_buf(buf)
-    local position = location.cursor(hit.line, hit.column, api.nvim_buf_line_count(buf), function(row)
-      return api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
-    end)
-    if position then
-      api.nvim_win_set_cursor(0, position)
-      vim.cmd.normal({ args = { "zvzz" }, bang = true })
-    end
-  end, opts)
+  open({ type = "grep", root = root, options = next(files) and files or nil }, open_hit, opts)
 end
 
 local function pick_items(items, format_item, on_select, opts, on_cancel)
@@ -641,6 +780,7 @@ function M.setup(opts)
 end
 
 function M.shutdown()
+  pending_resume = nil
   if active then
     close(active, true)
   end

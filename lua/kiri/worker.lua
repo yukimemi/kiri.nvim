@@ -53,6 +53,7 @@ function Client:fail(message)
     return
   end
   self.dead = true
+  self.ready_callbacks = {}
   close(self.stdin)
   close(self.stdout)
   close(self.stderr)
@@ -93,6 +94,14 @@ function Client:request(message)
   return message.request_id
 end
 
+function Client:when_ready(callback)
+  if self.ready then
+    callback(self.resume_enabled)
+  else
+    self.ready_callbacks[#self.ready_callbacks + 1] = callback
+  end
+end
+
 function Client:shutdown()
   if self.dead or self.closing then
     return
@@ -115,6 +124,7 @@ function M.start(opts, on_event, on_error)
     stdout = uv.new_pipe(false),
     stderr = uv.new_pipe(false),
     request_id = 0,
+    ready_callbacks = {},
     on_error = on_error,
     stderr_text = "",
   }, Client)
@@ -152,6 +162,14 @@ function M.start(opts, on_event, on_error)
         self:fail("incompatible kiri protocol version")
       else
         self.ready = true
+        self.resume_enabled = event.resume == true
+        local callbacks = self.ready_callbacks
+        self.ready_callbacks = {}
+        if not self.closing then
+          for _, callback in ipairs(callbacks) do
+            callback(self.resume_enabled)
+          end
+        end
       end
     elseif self.ready or event.type == "error" then
       if not self.closing then

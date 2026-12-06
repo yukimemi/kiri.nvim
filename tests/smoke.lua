@@ -238,12 +238,27 @@ local ok, err = xpcall(function()
   assert(#calls == 6 and calls[6].item == first and calls[6].index == 1)
   kiri.setup({ ui_select = false })
   assert(vim.ui.select == original_select)
+  -- A one-shot select must not replace the last custom picker or replay its callback.
+  selected = nil
+  kiri.resume()
+  assert(api.nvim_buf_get_lines(assert(picker_buf("kiri_prompt")), 0, -1, false)[1] == "same")
+  wait_for_results({ "same", "same" })
+  press("<CR>")
+  assert(selected == second and #calls == 6, "resume lost custom item identity or replayed a select")
 
   kiri.files({ cwd = root .. "/files", matcher = "exact", query = "file" })
   wait_for_results({ "日本語 file.txt" })
   press("<CR>")
   assert(vim.fn.fnamemodify(api.nvim_buf_get_name(0), ":t") == "日本語 file.txt")
   assert(api.nvim_buf_get_lines(0, 0, 1, false)[1] == "file contents")
+
+  local cwd = vim.fn.getcwd()
+  vim.cmd.cd(root .. "/tree")
+  kiri.resume()
+  wait_for_results({ "日本語 file.txt" })
+  press("<CR>")
+  assert(cursor_in("日本語 file.txt"), "resume did not preserve the original search directory")
+  vim.cmd.cd(cwd)
 
   -- Live grep: the hit carries its file, line and column; the preview shows the
   -- hit's window with the line focused; accepting opens that exact position.
@@ -270,6 +285,24 @@ local ok, err = xpcall(function()
   assert(cursor_in("main.rs"), "grep did not open the hit file")
   assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 3, 3 }), vim.inspect(api.nvim_win_get_cursor(0)))
   assert(floats() == 0, "picker windows left open")
+
+  kiri.grep({ cwd = root .. "/tree", query = "//", matcher = "exact" })
+  wait_for("two grep hits", function()
+    return #results() == 2
+  end)
+  local second_hit = results()[2]
+  press("<C-n>")
+  press("<M-p>")
+  press("<C-c>")
+  vim.cmd.runtime("plugin/kiri.lua")
+  vim.cmd.KiriResume()
+  wait_for("resumed grep hits", function()
+    return #results() == 2
+  end)
+  assert(floats() == 2, "resume lost the preview setting")
+  press("<CR>")
+  local line = tonumber(second_hit:match(":(%d+):"))
+  assert(cursor_in("main.rs") and api.nvim_win_get_cursor(0)[1] == line, "resume lost the selected grep hit")
 
   -- Romaji finds Japanese text through Migemo.
   kiri.grep({ cwd = root .. "/tree", query = "giji", matcher = "fuzzy_migemo" })
