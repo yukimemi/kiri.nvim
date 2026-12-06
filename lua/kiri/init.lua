@@ -205,14 +205,24 @@ local function place(win, geometry)
   end
 end
 
+local function picker_geometry(picker)
+  return layout.compute(
+    vim.o.columns,
+    vim.o.lines,
+    vim.o.cmdheight,
+    picker.previewable and picker.show_preview,
+    picker.width,
+    picker.height
+  )
+end
+
 -- Position every picker window for the current editor size. The preview window
 -- exists only while the editor is wide enough and the preview is enabled.
 local function apply_layout(picker)
   if picker.closed then
     return
   end
-  local geometry =
-    layout.compute(vim.o.columns, vim.o.lines, vim.o.cmdheight, picker.previewable and picker.show_preview)
+  local geometry = picker_geometry(picker)
   place(picker.prompt_win, geometry.prompt)
   place(picker.list_win, geometry.list)
   if geometry.preview then
@@ -398,6 +408,8 @@ local function open(source, action, opts, on_cancel)
     previewable = source.type ~= "items",
     grep = source.type == "grep",
     show_preview = opts.preview == nil and settings.preview ~= false or opts.preview == true,
+    width = opts.width or settings.width,
+    height = opts.height or settings.height,
     action = action,
     on_cancel = on_cancel,
     query = query,
@@ -413,8 +425,7 @@ local function open(source, action, opts, on_cancel)
     list_buf = buffer(),
   }
   active = picker
-  local geometry =
-    layout.compute(vim.o.columns, vim.o.lines, vim.o.cmdheight, picker.previewable and picker.show_preview)
+  local geometry = picker_geometry(picker)
   picker.list_win = api.nvim_open_win(picker.list_buf, false, {
     relative = "editor",
     row = geometry.list.row,
@@ -617,6 +628,8 @@ function M.select(items, opts, on_choice)
   end
   pick_items(items, opts.format_item or tostring, on_choice, {
     title = opts.prompt or "Select one of:",
+    width = opts.width,
+    height = opts.height,
     empty_query_sort = "index:asc",
     limit = #items,
   }, cancel)

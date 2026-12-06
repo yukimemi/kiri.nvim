@@ -168,6 +168,24 @@ end
 
 local ok, err = xpcall(function()
   test_modes()
+  local function check_list_size(width, height)
+    local win = vim.fn.bufwinid(assert(picker_buf("kiri_results")))
+    assert(api.nvim_win_get_width(win) == width, "incorrect picker width")
+    assert(api.nvim_win_get_height(win) == height, "incorrect picker height")
+  end
+  kiri.setup({ width = 0.5, height = 0.5 })
+  kiri.pick({ "resize" }, function() end)
+  wait_for_results({ "resize" })
+  check_list_size(68, math.floor((40 - vim.o.cmdheight) * 0.5) - 5)
+  vim.o.columns = 100
+  vim.o.lines = 30
+  api.nvim_exec_autocmds("VimResized", {})
+  check_list_size(48, math.floor((30 - vim.o.cmdheight) * 0.5) - 5)
+  press("<C-c>")
+  vim.o.columns = 140
+  vim.o.lines = 40
+  kiri.setup({ width = 0.9, height = 0.75 })
+
   local first = { text = "same", payload = 1 }
   local second = { text = "same", payload = 2 }
   local selected
@@ -193,11 +211,14 @@ local ok, err = xpcall(function()
   local function select_items()
     vim.ui.select(choices, {
       prompt = "Choose an action",
+      width = 80,
+      height = 24,
       format_item = function(item)
         return type(item) == "table" and item.text or tostring(item)
       end,
     }, chosen)
     wait_for_results({ "same", "別の候補", "same", "false" })
+    check_list_size(78, 19)
   end
   select_items()
   assert(api.nvim_win_get_config(0).title[1][1]:find("Choose an action", 1, true))
@@ -282,7 +303,7 @@ local ok, err = xpcall(function()
   assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 2, 8 }), vim.inspect(api.nvim_win_get_cursor(0)))
 
   -- The files picker previews from the top; <M-p> toggles the preview window.
-  kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact" })
+  kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact", width = 100, height = 24 })
   wait_for("file result", function()
     return #results() == 1
   end)
@@ -290,10 +311,13 @@ local ok, err = xpcall(function()
     local buf = preview_buf()
     return buf and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "// header"
   end)
+  check_list_size(43, 19)
   press("<M-p>")
   assert(floats() == 2, "preview did not hide")
+  check_list_size(98, 19)
   press("<M-p>")
   assert(floats() == 3, "preview did not return")
+  check_list_size(43, 19)
   wait_for("preview after toggle", function()
     local buf = preview_buf()
     return buf and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "// header"
