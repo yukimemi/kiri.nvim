@@ -106,6 +106,16 @@ function Client:shutdown()
   if self.dead or self.closing then
     return
   end
+  -- A picker closed before hello may have a resume save waiting for
+  -- capability negotiation. Let it enqueue the save before shutdown.
+  if not self.ready and #self.ready_callbacks > 0 then
+    vim.wait(2000, function()
+      return self.ready or self.dead
+    end, 10)
+    if self.dead or self.closing then
+      return
+    end
+  end
   self:request({ type = "shutdown" })
   self.closing = true
   -- Wait for queued writes, then close the worker's input. EOF also triggers
@@ -116,6 +126,11 @@ function Client:shutdown()
   if not req then
     close(self.stdin)
   end
+  -- VimLeavePre can be followed immediately by process exit. Drain the
+  -- worker through shutdown so preceding saves have reached the store.
+  vim.wait(2000, function()
+    return self.exit_message ~= nil or self.dead
+  end, 10)
 end
 
 function M.start(opts, on_event, on_error)

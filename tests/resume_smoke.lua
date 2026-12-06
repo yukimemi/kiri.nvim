@@ -77,6 +77,29 @@ local ok, err = xpcall(function()
   assert(not picker_buf("kiri_prompt"))
   vim.notify = original_notify
 
+  -- Exit in the same Lua call that starts the worker, before hello can
+  -- be dispatched. VimLeavePre must persist the new search before exit.
+  local exit_code = string.format(
+    [[vim.opt.runtimepath:prepend(vim.fn.getcwd())
+vim.cmd.runtime("plugin/kiri.lua")
+local kiri = require("kiri")
+kiri.setup({ bin = %q, config = %q })
+kiri.files({ cwd = %q, query = "alpha", preview = false })
+vim.cmd.qa()]],
+    bin,
+    config,
+    root .. "/tree"
+  )
+  local exited =
+    vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-c", "lua " .. exit_code:gsub("\n", ";") }):wait(10000)
+  assert(exited.code == 0, vim.inspect(exited))
+  kiri.resume()
+  wait_for("resume after immediate exit", function()
+    local prompt = picker_buf("kiri_prompt")
+    return prompt and api.nvim_buf_get_lines(prompt, 0, 1, false)[1] == "alpha"
+  end)
+  press("<C-c>")
+
   kiri.files({ cwd = root .. "/tree", query = "file", matcher = "exact", sort = "alphabetical:asc", preview = false })
   wait_for("file results", function()
     return vim.deep_equal(results(), { "alpha-file.txt", "beta-file.txt" })
