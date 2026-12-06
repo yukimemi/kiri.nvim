@@ -448,6 +448,7 @@ local function accept(picker)
   if picker.files then
     request(picker, { type = "accept", values = { selected.value } })
   end
+  picker.resume_target = nil
   picker.on_cancel = nil
   close(picker, true)
   local ok, err = pcall(picker.action, selected.value, selected)
