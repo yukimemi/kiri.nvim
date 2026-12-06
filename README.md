@@ -74,6 +74,33 @@ individual picker, for example `require("kiri").files({ height = 30 })`.
 | `<C-n>` / `<C-p>` or arrows | Navigate | Navigate |
 | `<CR>` | Select | Select |
 
+### Resume
+
+Run `:KiriResume` or map a key to reopen the last picker:
+
+```lua
+vim.keymap.set("n", "<leader>fr", function()
+  require("kiri").resume()
+end, { desc = "Resume picker" })
+```
+
+Files, grep and custom item pickers can be resumed after dismissal or selection.
+The search directory, query, search options, preview preference and selected
+item are restored when available. Results are searched again, so filesystem
+changes are reflected.
+
+With a worker supporting shared resume, file and grep searches are saved in
+kiri's history database and can be resumed across Neovim restarts or from
+the terminal with `kiri resume`. A search saved by the CLI can also be resumed
+with `:KiriResume`. Older protocol v2 workers, or workers with
+`[history] resume = false` or `enabled = false`, resume within the current
+Neovim session only.
+
+Custom item pickers and their callbacks remain local to Neovim. If the last
+picker in this instance was a custom item picker, it takes precedence over
+the shared search. `vim.ui.select` requests are one-shot and do not replace
+the last resumable picker.
+
 ### Live grep
 
 ```lua
@@ -142,3 +169,9 @@ nvim --headless -u NONE --cmd "set rtp+=." -l tests/smoke.lua
 ```
 
 The latter exercises real IPC, query revisions, custom item identity, Unicode file selection, live grep (including a Migemo query and opening a hit at its line and column), preview events and worker shutdown; it does not require a Rust checkout on the plugin runtimepath.
+
+To exercise shared resume with a worker that supports it, also run:
+
+```sh
+nvim --headless -u NONE --cmd "set rtp+=." -l tests/resume_smoke.lua
+```

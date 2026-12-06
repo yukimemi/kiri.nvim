@@ -16,6 +16,12 @@ T["missing worker does not affect lazy startup or leave picker windows"] = funct
 
     local windows = vim.api.nvim_list_wins()
     vim.cmd.runtime("plugin/kiri.lua")
+    vim.cmd.KiriResume()
+    MiniTest.expect.equality(vim.api.nvim_list_wins(), windows)
+    MiniTest.expect.equality(#messages, 1)
+    MiniTest.expect.equality(messages[1][2], vim.log.levels.ERROR)
+    assert(messages[1][1]:find("could not start kiri", 1, true), messages[1][1])
+    messages = {}
     vim.cmd.KiriFiles()
     MiniTest.expect.equality(vim.api.nvim_list_wins(), windows)
     MiniTest.expect.equality(#messages, 1)

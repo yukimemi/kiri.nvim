@@ -53,6 +53,7 @@ function Client:fail(message)
     return
   end
   self.dead = true
+  self.ready_callbacks = {}
   close(self.stdin)
   close(self.stdout)
   close(self.stderr)
@@ -93,9 +94,27 @@ function Client:request(message)
   return message.request_id
 end
 
+function Client:when_ready(callback)
+  if self.ready then
+    callback(self.resume_enabled)
+  else
+    self.ready_callbacks[#self.ready_callbacks + 1] = callback
+  end
+end
+
 function Client:shutdown()
   if self.dead or self.closing then
     return
+  end
+  -- A picker closed before hello may have a resume save waiting for
+  -- capability negotiation. Let it enqueue the save before shutdown.
+  if not self.ready and #self.ready_callbacks > 0 then
+    vim.wait(2000, function()
+      return self.ready or self.dead
+    end, 10)
+    if self.dead or self.closing then
+      return
+    end
   end
   self:request({ type = "shutdown" })
   self.closing = true
@@ -107,6 +126,11 @@ function Client:shutdown()
   if not req then
     close(self.stdin)
   end
+  -- VimLeavePre can be followed immediately by process exit. Drain the
+  -- worker through shutdown so preceding saves have reached the store.
+  vim.wait(2000, function()
+    return self.exit_message ~= nil or self.dead
+  end, 10)
 end
 
 function M.start(opts, on_event, on_error)
@@ -115,6 +139,7 @@ function M.start(opts, on_event, on_error)
     stdout = uv.new_pipe(false),
     stderr = uv.new_pipe(false),
     request_id = 0,
+    ready_callbacks = {},
     on_error = on_error,
     stderr_text = "",
   }, Client)
@@ -152,6 +177,14 @@ function M.start(opts, on_event, on_error)
         self:fail("incompatible kiri protocol version")
       else
         self.ready = true
+        self.resume_enabled = event.resume == true
+        local callbacks = self.ready_callbacks
+        self.ready_callbacks = {}
+        if not self.closing then
+          for _, callback in ipairs(callbacks) do
+            callback(self.resume_enabled)
+          end
+        end
       end
     elseif self.ready or event.type == "error" then
       if not self.closing then
