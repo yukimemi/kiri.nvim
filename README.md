@@ -44,6 +44,8 @@ require("kiri").setup({
   prewarm = false,
   initial_mode = "insert", -- or "normal"
   ui_select = false, -- opt in to replacing vim.ui.select
+  width = 0.9, -- fraction of editor width, or fixed columns
+  height = 0.75, -- fraction of editor height, or fixed rows
   -- config = "/path/to/config.toml",
 })
 
@@ -53,6 +55,14 @@ require("kiri").files({ cwd = vim.fn.getcwd(), matcher = "fuzzy_migemo" })
 Run `:KiriFiles` or `:KiriFiles {directory}`. The worker is not started by default until the first picker and remains alive until Neovim exits.
 
 Pickers start in Insert mode by default. Set `initial_mode = "normal"` in `setup()` or in any picker's options to start in Normal mode instead.
+
+`width` and `height` size the entire picker, including the prompt, borders
+and preview when present. Values from `0` to `1` are fractions of the
+available editor area (excluding the command line); values greater than
+`1` are fixed column or row counts. Sizes are clamped to fit the editor, and
+the picker remains centered and updates on resize. The default is 90% width
+and 75% height, with no fixed row cap. Override either dimension for an
+individual picker, for example `require("kiri").files({ height = 30 })`.
 
 | Key | Insert mode | Normal mode |
 | --- | --- | --- |
@@ -99,7 +109,7 @@ require("kiri").grep({ cwd = vim.fn.getcwd(), query = "TODO", matcher = "fuzzy_m
 
 Run `:KiriGrep` or `:KiriGrep {directory}`. File contents are searched as you type; every hit is a line shown as `path:line: text` with the matched text highlighted. `<CR>` opens the file at the hit's line and column. With `matcher = "regex"` the query is a regular expression, with a Migemo matcher (`migemo`, `fuzzy_migemo`, `exact_migemo`) romaji such as `giji` also finds Japanese text such as 議事録, and with `fuzzy` or `exact` it is a literal substring. Smart case applies unless `case_sensitive` is set. Grep ignores hidden files and respects ignore files like the files picker (`hidden`, `respect_ignore`), stops after `limit` hits, and selections are never recorded in history. Matcher, case and result limit can also be set per picker in the engine configuration (`[pickers.grep]`).
 
-Options: `cwd`, `query`, `matcher`, `case_sensitive`, `limit`, `hidden`, `respect_ignore`, `preview`, `title`, `initial_mode`.
+Options: `cwd`, `query`, `matcher`, `case_sensitive`, `limit`, `hidden`, `respect_ignore`, `preview`, `title`, `initial_mode`, `width`, `height`.
 
 ### Preview
 
@@ -110,7 +120,7 @@ The files and grep pickers show a floating preview of the selected file to the r
 | `<M-p>` | Toggle the preview |
 | `<C-d>` / `<C-u>` | Scroll the preview down / up |
 
-The preview is on by default. Disable it globally with `setup({ preview = false })` or per picker with `preview = false`. It is hidden automatically while the editor is narrower than 100 columns and returns when the editor is widened. Custom item pickers (`pick()`) never show a preview.
+The preview is on by default. Disable it globally with `setup({ preview = false })` or per picker with `preview = false`. It is hidden automatically while the editor is narrower than 100 columns or the requested picker width is too small for both panes, and returns when there is enough space. Custom item pickers (`pick()`) never show a preview.
 
 Custom items preserve their identity, even with duplicate labels:
 
@@ -133,7 +143,7 @@ require("kiri").setup({ ui_select = true })
 
 Or use `require("kiri").select(items, opts, on_choice)` directly without
 replacing the global function. The picker honors `opts.prompt` and
-`opts.format_item`, returns the original item and its one-based index, and
+`opts.format_item`, also accepts `width` and `height`, returns the original item and its one-based index, and
 calls `on_choice(nil, nil)` when dismissed. Empty lists are cancelled without
 starting a worker. Use `setup({ ui_select = false })` to restore the previous
 selection UI.

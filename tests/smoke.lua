@@ -7,6 +7,11 @@ local root = vim.fn.tempname()
 vim.fn.mkdir(root .. "/files", "p")
 vim.fn.writefile({ "[history]", "enabled = false" }, root .. "/config.toml")
 vim.fn.writefile({ "file contents" }, root .. "/files/日本語 file.txt")
+local long_file = {}
+for i = 1, 120 do
+  long_file[i] = "line " .. i
+end
+vim.fn.writefile(long_file, root .. "/files/long.txt")
 vim.fn.mkdir(root .. "/tree/src", "p")
 vim.fn.mkdir(root .. "/tree/docs", "p")
 vim.fn.writefile({ "// header", "", "fn needle() {}", "// end" }, root .. "/tree/src/main.rs")
@@ -168,6 +173,24 @@ end
 
 local ok, err = xpcall(function()
   test_modes()
+  local function check_list_size(width, height)
+    local win = vim.fn.bufwinid(assert(picker_buf("kiri_results")))
+    assert(api.nvim_win_get_width(win) == width, "incorrect picker width")
+    assert(api.nvim_win_get_height(win) == height, "incorrect picker height")
+  end
+  kiri.setup({ width = 0.5, height = 0.5 })
+  kiri.pick({ "resize" }, function() end)
+  wait_for_results({ "resize" })
+  check_list_size(68, math.floor((40 - vim.o.cmdheight) * 0.5) - 5)
+  vim.o.columns = 100
+  vim.o.lines = 30
+  api.nvim_exec_autocmds("VimResized", {})
+  check_list_size(48, math.floor((30 - vim.o.cmdheight) * 0.5) - 5)
+  press("<C-c>")
+  vim.o.columns = 140
+  vim.o.lines = 40
+  kiri.setup({ width = 0.9, height = 0.75 })
+
   local first = { text = "same", payload = 1 }
   local second = { text = "same", payload = 2 }
   local selected
@@ -193,11 +216,14 @@ local ok, err = xpcall(function()
   local function select_items()
     vim.ui.select(choices, {
       prompt = "Choose an action",
+      width = 80,
+      height = 24,
       format_item = function(item)
         return type(item) == "table" and item.text or tostring(item)
       end,
     }, chosen)
     wait_for_results({ "same", "別の候補", "same", "false" })
+    check_list_size(78, 19)
   end
   select_items()
   assert(api.nvim_win_get_config(0).title[1][1]:find("Choose an action", 1, true))
@@ -315,7 +341,7 @@ local ok, err = xpcall(function()
   assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 2, 8 }), vim.inspect(api.nvim_win_get_cursor(0)))
 
   -- The files picker previews from the top; <M-p> toggles the preview window.
-  kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact" })
+  kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact", width = 100, height = 24 })
   wait_for("file result", function()
     return #results() == 1
   end)
@@ -323,16 +349,53 @@ local ok, err = xpcall(function()
     local buf = preview_buf()
     return buf and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "// header"
   end)
+  check_list_size(43, 19)
   press("<M-p>")
   assert(floats() == 2, "preview did not hide")
+  check_list_size(98, 19)
   press("<M-p>")
   assert(floats() == 3, "preview did not return")
+  check_list_size(43, 19)
   wait_for("preview after toggle", function()
     local buf = preview_buf()
     return buf and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "// header"
   end)
   press("<Esc>", "n")
   assert(floats() == 0, "picker windows left open")
+
+  -- Expanding the editor must fetch enough preview lines for the same hit.
+  kiri.files({ cwd = root .. "/files", query = "long", matcher = "exact" })
+  wait_for("long file preview", function()
+    local buf = preview_buf()
+    return buf and api.nvim_buf_line_count(buf) >= 20
+  end)
+  local old_count = api.nvim_buf_line_count(assert(preview_buf()))
+  local preview_win = vim.fn.bufwinid(assert(preview_buf()))
+  press("<C-d>")
+  local scrolled_row = api.nvim_win_get_cursor(preview_win)[1]
+  assert(scrolled_row > 1, "preview did not scroll")
+  vim.o.lines = 80
+  api.nvim_exec_autocmds("VimResized", {})
+  assert(vim.fn.bufwinid(assert(preview_buf())) == preview_win)
+  local grown_height = api.nvim_win_get_height(preview_win)
+  assert(grown_height > old_count, "preview resize did not grow beyond the first response")
+  wait_for("expanded preview contents", function()
+    return api.nvim_buf_line_count(assert(preview_buf())) >= grown_height
+  end)
+  assert(api.nvim_win_get_cursor(preview_win)[1] == scrolled_row, "preview resize reset the scroll position")
+  local expanded_count = api.nvim_buf_line_count(assert(preview_buf()))
+  api.nvim_win_call(preview_win, function()
+    vim.cmd.normal({ args = { "G" }, bang = true })
+  end)
+  local expanded_row = api.nvim_win_get_cursor(preview_win)[1]
+  assert(expanded_row > old_count, "preview did not scroll beyond the original slice")
+  vim.o.lines = 40
+  api.nvim_exec_autocmds("VimResized", {})
+  assert(not vim.wait(200, function()
+    return api.nvim_buf_line_count(assert(preview_buf())) < expanded_count
+  end, 10), "shrinking the preview discarded loaded lines")
+  assert(api.nvim_win_get_cursor(preview_win)[1] == expanded_row, "shrinking the preview reset the scroll position")
+  press("<C-c>")
 
   -- A preview that arrives after its picker closed is dropped without error.
   kiri.files({ cwd = root .. "/tree/src", query = "main", matcher = "exact" })

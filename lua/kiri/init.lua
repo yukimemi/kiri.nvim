@@ -176,19 +176,20 @@ local function preview_valid(picker)
   return not picker.closed and picker.preview_win ~= nil and api.nvim_win_is_valid(picker.preview_win)
 end
 
--- Ask for the selected hit's preview after a short debounce. A selection change
--- invalidates the pending request immediately, so a late reply for the previous
--- selection is dropped instead of flashing on screen.
+-- Debounce selection changes and preview growth. Keep the larger slice on
+-- shrink, and discard replies for a superseded hit or requested height.
 local function update_preview(picker)
   if not preview_valid(picker) then
     return
   end
   local selected = picker.results[picker.index]
+  local height = api.nvim_win_get_height(picker.preview_win)
   local key = selected and preview.key(selected)
-  if key == picker.preview_key then
+  if key == picker.preview_key and (not key or height <= picker.preview_requested_height) then
     return
   end
   picker.preview_key = key
+  picker.preview_requested_height = height
   picker.preview_pending = nil
   if picker.preview_timer then
     picker.preview_timer:stop()
@@ -202,10 +203,9 @@ local function update_preview(picker)
     preview.DEBOUNCE_MS,
     0,
     vim.schedule_wrap(function()
-      if picker.preview_key ~= key or not preview_valid(picker) then
+      if picker.preview_key ~= key or picker.preview_requested_height ~= height or not preview_valid(picker) then
         return
       end
-      local height = api.nvim_win_get_height(picker.preview_win)
       local id = request(picker, preview.request(selected, height))
       if id then
         picker.preview_pending = { request_id = id, key = key }
@@ -220,6 +220,7 @@ local function close_preview(picker)
   end
   picker.preview_win = nil
   picker.preview_key = nil
+  picker.preview_requested_height = nil
   picker.preview_pending = nil
   if picker.preview_timer then
     picker.preview_timer:stop()
@@ -246,14 +247,24 @@ local function place(win, geometry)
   end
 end
 
+local function picker_geometry(picker)
+  return layout.compute(
+    vim.o.columns,
+    vim.o.lines,
+    vim.o.cmdheight,
+    picker.previewable and picker.show_preview,
+    picker.width,
+    picker.height
+  )
+end
+
 -- Position every picker window for the current editor size. The preview window
 -- exists only while the editor is wide enough and the preview is enabled.
 local function apply_layout(picker)
   if picker.closed then
     return
   end
-  local geometry =
-    layout.compute(vim.o.columns, vim.o.lines, vim.o.cmdheight, picker.previewable and picker.show_preview)
+  local geometry = picker_geometry(picker)
   place(picker.prompt_win, geometry.prompt)
   place(picker.list_win, geometry.list)
   if geometry.preview then
@@ -466,6 +477,8 @@ local function open(source, action, opts, on_cancel, resume_target)
     previewable = source.type ~= "items",
     grep = source.type == "grep",
     show_preview = opts.preview == nil and settings.preview ~= false or opts.preview == true,
+    width = opts.width or settings.width,
+    height = opts.height or settings.height,
     action = action,
     on_cancel = on_cancel,
     resume = not on_cancel and { source = source, action = action, opts = vim.tbl_extend("force", {}, opts) } or nil,
@@ -483,8 +496,7 @@ local function open(source, action, opts, on_cancel, resume_target)
     list_buf = buffer(),
   }
   active = picker
-  local geometry =
-    layout.compute(vim.o.columns, vim.o.lines, vim.o.cmdheight, picker.previewable and picker.show_preview)
+  local geometry = picker_geometry(picker)
   picker.list_win = api.nvim_open_win(picker.list_buf, false, {
     relative = "editor",
     row = geometry.list.row,
@@ -756,6 +768,8 @@ function M.select(items, opts, on_choice)
   end
   pick_items(items, opts.format_item or tostring, on_choice, {
     title = opts.prompt or "Select one of:",
+    width = opts.width,
+    height = opts.height,
     empty_query_sort = "index:asc",
     limit = #items,
   }, cancel)
