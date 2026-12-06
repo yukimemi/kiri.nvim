@@ -374,7 +374,15 @@ local function connect()
   if client and not client.dead and not client.closing then
     return client
   end
-  local connection, err = transport.start(settings, on_event, function(message)
+  local connection, err
+  connection, err = transport.start(settings, function(event)
+    if client == connection then
+      on_event(event)
+    end
+  end, function(message)
+    if client ~= connection then
+      return
+    end
     if active then
       close(active, false)
     end
@@ -799,8 +807,9 @@ function M.shutdown()
     close(active, true)
   end
   if client then
-    client:shutdown()
+    local connection = client
     client = nil
+    connection:shutdown()
   end
 end
 

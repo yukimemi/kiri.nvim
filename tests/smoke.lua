@@ -405,6 +405,33 @@ local ok, err = xpcall(function()
   press("<C-c>")
   vim.wait(200)
   assert(floats() == 0 and preview_buf() == nil, "stale preview survived its picker")
+
+  -- Shutdown may run the select cancellation callback while draining
+  -- the old worker. A picker opened by that callback must stay managed.
+  kiri.shutdown()
+  local function processes()
+    local count = 0
+    vim.uv.walk(function(handle)
+      if handle:get_type() == "process" and not handle:is_closing() then
+        count = count + 1
+      end
+    end)
+    return count
+  end
+  local baseline = processes()
+  kiri.select({ "cancel me" }, {}, function(item, index)
+    assert(item == nil and index == nil)
+    kiri.pick({ "replacement" }, function() end)
+  end)
+  wait_for_results({ "cancel me" })
+  kiri.shutdown()
+  assert(picker_buf("kiri_prompt"), "replacement picker was not opened during shutdown")
+  wait_for_results({ "replacement" })
+  kiri.shutdown()
+  wait_for("replacement worker shutdown", function()
+    return processes() == baseline
+  end)
+  assert(floats() == 0)
 end, debug.traceback)
 if child then
   pcall(child_lua, "require('kiri').shutdown()")
