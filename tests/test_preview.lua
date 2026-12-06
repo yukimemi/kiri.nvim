@@ -107,6 +107,27 @@ T["lines keep their file numbers and the focus line is highlighted and centered"
   api.nvim_win_close(win, true)
 end
 
+T["refreshing the same grep hit preserves the viewed file lines across a shifted slice"] = function()
+  local win = window()
+  local function render(first, last, focus)
+    local lines = {}
+    for i = first, last do
+      lines[#lines + 1] = "line " .. i
+    end
+    preview.render(win, { path = "a.txt", start_line = first, lines = lines, focus = focus })
+  end
+  render(90, 120, 100)
+  api.nvim_win_call(win, function()
+    vim.fn.winrestview({ lnum = 21, col = 0, topline = 17 })
+  end)
+  render(80, 130, 100)
+  eq(api.nvim_win_get_cursor(win), { 31, 0 })
+  eq(vim.fn.getwininfo(win)[1].topline, 27)
+  render(80, 130, 105)
+  eq(api.nvim_win_get_cursor(win), { 26, 0 })
+  api.nvim_win_close(win, true)
+end
+
 T["files are shown from the top without a focus line"] = function()
   local win, buf = window()
   preview.render(win, { path = "a.lua", start_line = 1, lines = { "a", "b" }, focus = vim.NIL, truncated = false })

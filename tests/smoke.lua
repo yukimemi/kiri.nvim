@@ -337,14 +337,19 @@ local ok, err = xpcall(function()
     return buf and api.nvim_buf_line_count(buf) >= 20
   end)
   local old_count = api.nvim_buf_line_count(assert(preview_buf()))
+  local preview_win = vim.fn.bufwinid(assert(preview_buf()))
+  press("<C-d>")
+  local scrolled_row = api.nvim_win_get_cursor(preview_win)[1]
+  assert(scrolled_row > 1, "preview did not scroll")
   vim.o.lines = 80
   api.nvim_exec_autocmds("VimResized", {})
-  local preview_win = vim.fn.bufwinid(assert(preview_buf()))
+  assert(vim.fn.bufwinid(assert(preview_buf())) == preview_win)
   local grown_height = api.nvim_win_get_height(preview_win)
   assert(grown_height > old_count, "preview resize did not grow beyond the first response")
   wait_for("expanded preview contents", function()
     return api.nvim_buf_line_count(assert(preview_buf())) >= grown_height
   end)
+  assert(api.nvim_win_get_cursor(preview_win)[1] == scrolled_row, "preview resize reset the scroll position")
   press("<C-c>")
   vim.o.lines = 40
 
