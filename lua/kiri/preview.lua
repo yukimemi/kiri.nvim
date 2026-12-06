@@ -106,11 +106,25 @@ function M.render(win, preview)
   end
   local buf = api.nvim_win_get_buf(win)
   local lines, first = content(preview)
+  local focus = type(preview.focus) == "number" and preview.focus or nil
+  local previous_first = vim.b[buf].kiri_preview_start_line
+  local view, offset
+  if
+    first
+    and previous_first
+    and vim.b[buf].kiri_preview == preview.path
+    and vim.b[buf].kiri_preview_focus == focus
+  then
+    view = api.nvim_win_call(win, vim.fn.winsaveview)
+    offset = previous_first - first
+  end
   vim.bo[buf].modifiable = true
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   vim.b[buf].kiri_preview = preview.path
+  vim.b[buf].kiri_preview_start_line = first
+  vim.b[buf].kiri_preview_focus = focus
   highlight(buf, preview.path, first and #lines or math.huge)
   local focus_row
   if first then
@@ -121,8 +135,8 @@ function M.render(win, preview)
         virt_text_pos = "inline",
       })
     end
-    if type(preview.focus) == "number" then
-      focus_row = preview.focus - first + 1
+    if focus then
+      focus_row = focus - first + 1
       if focus_row >= 1 and focus_row <= #lines then
         api.nvim_buf_set_extmark(buf, ns, focus_row - 1, 0, { line_hl_group = "Visual" })
       else
@@ -135,6 +149,12 @@ function M.render(win, preview)
   end
   vim.wo[win].cursorline = focus_row ~= nil
   api.nvim_win_call(win, function()
+    if view then
+      view.lnum = math.max(1, math.min(#lines, view.lnum + offset))
+      view.topline = math.max(1, math.min(#lines, view.topline + offset))
+      vim.fn.winrestview(view)
+      return
+    end
     local row = focus_row or 1
     vim.fn.winrestview({
       lnum = row,
@@ -156,6 +176,8 @@ function M.clear(win)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   vim.b[buf].kiri_preview = nil
+  vim.b[buf].kiri_preview_start_line = nil
+  vim.b[buf].kiri_preview_focus = nil
   vim.wo[win].cursorline = false
 end
 

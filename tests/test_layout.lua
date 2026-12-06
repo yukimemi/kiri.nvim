@@ -10,12 +10,57 @@ T["preview is hidden while the editor is narrower than 100 columns"] = function(
   eq(layout.compute(99, 40, 1, true), layout.compute(99, 40, 1, false))
 end
 
-T["a disabled preview leaves the classic centered picker"] = function()
-  local geometry = layout.compute(200, 50, 1, false)
+T["default picker uses 90 percent width and 75 percent height without a row cap"] = function()
+  local geometry = layout.compute(200, 101, 1, false)
   eq(geometry.preview, nil)
-  eq(geometry.prompt.width, 100)
-  eq(geometry.list.width, 100)
-  eq(geometry.prompt.col, (200 - 100 - 2) / 2)
+  eq(geometry.prompt.width, 178)
+  eq(geometry.list.width, 178)
+  eq(geometry.prompt.col, 10)
+  eq(geometry.prompt.row, 12)
+  eq(geometry.list.height, 70)
+end
+
+T["fractional sizes measure the whole picker including borders"] = function()
+  local geometry = layout.compute(200, 81, 1, true, 0.5, 0.5)
+  eq(geometry.prompt.col, 50)
+  eq(geometry.prompt.row, 20)
+  eq(geometry.list.width + geometry.preview.width + 4, 100)
+  eq(geometry.list.height + 5, 40)
+  eq(geometry.preview.height + 2, 40)
+end
+
+T["fixed sizes remain constant across editor sizes and clamp when needed"] = function()
+  local geometry = layout.compute(200, 60, 1, false, 80, 30)
+  eq(geometry.list.width, 78)
+  eq(geometry.list.height, 25)
+  local larger = layout.compute(240, 80, 1, false, 80, 30)
+  eq(larger.list.width, 78)
+  eq(larger.list.height, 25)
+  local small = layout.compute(40, 18, 2, true, 80, 30)
+  eq(small.preview, nil)
+  eq(small.list.width, 38)
+  eq(small.list.height, 11)
+  eq(small.prompt.row, 0)
+  eq(small.prompt.col, 0)
+end
+
+T["a narrow requested width hides preview even in a wide editor"] = function()
+  local geometry = layout.compute(200, 50, 1, true, 40, 20)
+  eq(geometry.preview, nil)
+  eq(geometry.list.width, 38)
+  assert(layout.compute(200, 50, 1, true, 60, 20).preview)
+end
+
+T["full-screen fractions and minimum sizes fit the available editor"] = function()
+  local full = layout.compute(140, 40, 2, true, 1, 1)
+  eq(full.prompt.col, 0)
+  eq(full.prompt.row, 0)
+  eq(full.preview.col + full.preview.width + 2, 140)
+  eq(full.preview.height + 2, 38)
+  local tiny = layout.compute(40, 12, 1, true, 0, 0)
+  eq(tiny.preview, nil)
+  eq(tiny.list.width, 1)
+  eq(tiny.list.height, 1)
 end
 
 T["windows with a preview stay inside the editor and do not overlap"] = function()

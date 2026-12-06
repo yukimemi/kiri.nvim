@@ -5,27 +5,34 @@ local M = {}
 ---The preview is hidden while the editor is narrower than this.
 M.MIN_PREVIEW_COLUMNS = 100
 
+local function extent(value, available, minimum)
+  local cells = value <= 1 and available * value or value
+  return math.max(minimum, math.min(available, math.floor(cells)))
+end
+
 ---@param columns integer editor width
 ---@param lines integer editor height
 ---@param cmdheight integer
 ---@param want_preview boolean whether a preview is wanted at all
+---@param requested_width? number picker outer width, fraction or columns
+---@param requested_height? number picker outer height, fraction or rows
 ---@return table layout `prompt`, `list` and (when it fits) `preview` window geometry
-function M.compute(columns, lines, cmdheight, want_preview)
-  local height = math.max(1, math.min(20, math.floor((lines - cmdheight - 5) * 0.6)))
-  local row = math.max(0, math.floor((lines - cmdheight - height - 5) / 2))
-  local show = want_preview and columns >= M.MIN_PREVIEW_COLUMNS
-  local width, col, preview
+function M.compute(columns, lines, cmdheight, want_preview, requested_width, requested_height)
+  local available_lines = lines - cmdheight
+  local total_width = extent(requested_width or 0.9, columns, 3)
+  local total_height = extent(requested_height or 0.75, available_lines, 6)
+  local height = total_height - 5
+  local row = math.max(0, math.floor((available_lines - total_height) / 2))
+  local col = math.max(0, math.floor((columns - total_width) / 2))
+  local list_outer = math.floor(total_width * 0.45)
+  -- Each pane needs at least 20 content columns plus its borders.
+  local show = want_preview and columns >= M.MIN_PREVIEW_COLUMNS and list_outer >= 22
+  local width, preview
   if show then
-    -- Outer widths include the two border columns of each window.
-    local total = math.max(20, math.min(columns - 4, math.floor(columns * 0.9), 200))
-    local list_outer = math.floor(total * 0.45)
-    col = math.floor((columns - total) / 2)
     width = list_outer - 2
-    -- The preview spans the prompt (3 rows) and the list (height + 2 rows).
-    preview = { row = row, col = col + list_outer, width = total - list_outer - 2, height = height + 3 }
+    preview = { row = row, col = col + list_outer, width = total_width - list_outer - 2, height = height + 3 }
   else
-    width = math.max(1, math.min(100, math.floor(columns * 0.8), columns - 4))
-    col = math.floor((columns - width - 2) / 2)
+    width = total_width - 2
   end
   return {
     prompt = { row = row, col = col, width = width, height = 1 },
