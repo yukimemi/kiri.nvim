@@ -22,6 +22,25 @@ T["missing worker does not affect lazy startup or leave picker windows"] = funct
     MiniTest.expect.equality(messages[1][2], vim.log.levels.ERROR)
     assert(messages[1][1]:find("could not start kiri", 1, true), messages[1][1])
 
+    local calls = {}
+    local function chosen(item, index)
+      calls[#calls + 1] = { item = item, index = index }
+    end
+    messages = {}
+    kiri.select({}, {}, chosen)
+    assert(vim.wait(1000, function()
+      return #calls == 1
+    end, 5))
+    MiniTest.expect.equality(calls[1], {})
+    MiniTest.expect.equality(#messages, 0)
+    kiri.select({ "item" }, {}, chosen)
+    assert(vim.wait(1000, function()
+      return #calls == 2
+    end, 5))
+    MiniTest.expect.equality(calls[2], {})
+    MiniTest.expect.equality(#messages, 1)
+    MiniTest.expect.equality(vim.api.nvim_list_wins(), windows)
+
     messages = {}
     kiri.setup({ prewarm = true })
     assert(
