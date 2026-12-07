@@ -123,9 +123,9 @@ local function test_modes()
     { bin = vim.env.KIRI_BIN or "kiri", config = root .. "/config.toml" }
   )
   child_mode("i")
-  child_press("jkiaq")
+  child_press("jkiaqggG")
   wait_for("insert text", function()
-    return child_lua("return vim.api.nvim_get_current_line()") == "jkiaq"
+    return child_lua("return vim.api.nvim_get_current_line()") == "jkiaqggG"
   end)
   child_press("<Esc>")
   child_mode("n")
@@ -156,6 +156,73 @@ local function test_modes()
   child_press("jjk<CR>")
   child_closed()
   assert(child_lua("return selected") == "second", "normal navigation selected the wrong item")
+
+  -- Five visible rows and more than three pages of results.
+  for _, case in ipairs({
+    { "G", 20, 20, 16 },
+    { "Ggg", 20, 1, 1 },
+    { "<C-f>", 20, 6, 6 },
+    { "<C-f><C-f><C-b>", 20, 6, 6 },
+    { "G<C-b>", 20, 15, 11 },
+    { "G<C-f>", 20, 20, 16 },
+    { "gg<C-b>", 20, 1, 1 },
+    { "Ggg<C-f><C-b>", 1, 1, 1 },
+  }) do
+    local keys, count, expected, top = unpack(case)
+    child_lua(
+      [[
+      local items = {}
+      for i = 1, ... do
+        items[i] = ("item %02d"):format(i)
+      end
+      selected = nil
+      kiri.pick(items, function(item)
+        selected = item
+      end, { height = 10, sort = "index:asc" })
+    ]],
+      count
+    )
+    wait_for("child page results", function()
+      return child_lua([[
+        for _, win in ipairs(vim.api.nvim_list_wins()) do
+          if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "kiri_results" then
+            return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, 1, false)[1] == "item 01"
+              and vim.api.nvim_win_get_height(win) == 5
+          end
+        end
+      ]])
+    end)
+    child_mode("n")
+    child_press(keys)
+    wait_for("child page top", function()
+      return child_lua([[
+        for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+          if vim.bo[buf].filetype == "kiri_results" then
+            return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+          end
+        end
+      ]]) == ("item %02d"):format(top)
+    end)
+    child_press("<CR>")
+    child_closed()
+    assert(child_lua("return selected") == ("item %02d"):format(expected), keys .. " selected the wrong item")
+  end
+
+  child_lua([[pick_mode({ query = "no match", matcher = "exact" })]])
+  wait_for("empty child results", function()
+    return child_lua([[
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.bo[buf].filetype == "kiri_results" then
+          return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "No matches"
+        end
+      end
+    ]])
+  end)
+  child_press("ggG<C-f><C-b><CR>")
+  child_mode("n")
+  assert(child_lua("return vim.bo.filetype") == "kiri_prompt", "empty navigation closed the picker")
+  child_press("q")
+  child_closed()
 
   child_lua([[pick_mode({ initial_mode = "insert" })]])
   child_mode("i")

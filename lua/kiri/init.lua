@@ -423,7 +423,7 @@ local function sync_query(picker)
   schedule_render(picker)
 end
 
-local function navigate(picker, delta)
+local function navigate(picker, delta, page)
   sync_query(picker)
   local count = #picker.results
   if count == 0 then
@@ -432,6 +432,9 @@ local function navigate(picker, delta)
   picker.resume_target = nil
   picker.index = math.max(1, math.min(count, picker.index + delta))
   picker.selected_id = picker.results[picker.index].id
+  if page then
+    picker.top = picker.top + delta
+  end
   render(picker)
   update_preview(picker)
 end
@@ -577,6 +580,18 @@ local function open(source, action, opts, on_cancel, resume_target)
   end, "n")
   map("k", function()
     navigate(picker, -1)
+  end, "n")
+  map("gg", function()
+    navigate(picker, -math.huge)
+  end, "n")
+  map("G", function()
+    navigate(picker, math.huge)
+  end, "n")
+  map("<C-f>", function()
+    navigate(picker, api.nvim_win_get_height(picker.list_win), true)
+  end, "n")
+  map("<C-b>", function()
+    navigate(picker, -api.nvim_win_get_height(picker.list_win), true)
   end, "n")
   map("i", "i", "n")
   map("a", "a", "n")
