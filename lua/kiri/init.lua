@@ -593,6 +593,12 @@ local function open(source, action, opts, on_cancel, resume_target)
   map("<C-b>", function()
     navigate(picker, -api.nvim_win_get_height(picker.list_win), true)
   end, "n")
+  map("<C-d>", function()
+    navigate(picker, math.max(1, math.floor(api.nvim_win_get_height(picker.list_win) / 2)), true)
+  end, "n")
+  map("<C-u>", function()
+    navigate(picker, -math.max(1, math.floor(api.nvim_win_get_height(picker.list_win) / 2)), true)
+  end, "n")
   map("i", "i", "n")
   map("a", "a", "n")
   for _, key in ipairs({ "<Down>", "<C-n>", "<C-j>", "<Tab>" }) do
@@ -617,7 +623,7 @@ local function open(source, action, opts, on_cancel, resume_target)
             vim.cmd.normal({ args = { vim.keycode(key) }, bang = true })
           end)
         end
-      end)
+      end, "i")
     end
   end
   apply_layout(picker)
