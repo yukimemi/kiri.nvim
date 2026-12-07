@@ -77,6 +77,10 @@ individual picker, for example `require("kiri").files({ height = 30 })`.
 | `<C-n>` / `<C-p>` or arrows | Navigate | Navigate |
 | `<CR>` | Select | Select |
 
+A new picker selects the first result until you explicitly navigate.
+After navigation, it follows the selected candidate as results are reranked.
+Live grep starts over on each query because its hits belong to that search.
+
 ### Resume
 
 Run `:KiriResume` or map a key to reopen the last picker:

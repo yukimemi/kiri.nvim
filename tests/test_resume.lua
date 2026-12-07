@@ -1,6 +1,6 @@
 local T = MiniTest.new_set()
 
-T["accepting a visible result supersedes a pending resume selection"] = function()
+T["resume follows the saved identity until acceptance or explicit selection"] = function()
   local api = vim.api
   local root = vim.fn.tempname()
   vim.fn.mkdir(root, "p")
@@ -82,6 +82,41 @@ T["accepting a visible result supersedes a pending resume selection"] = function
     press("<CR>")
     MiniTest.expect.equality(vim.fn.fnamemodify(api.nvim_buf_get_name(0), ":t"), "visible.txt")
     MiniTest.expect.equality(latest("save_resume").state.selected.value, visible)
+
+    resume()
+    local opened = latest("open")
+    local first = { id = 1, text = "visible.txt", value = visible, ranges = {} }
+    local restored = { id = 2, text = "later.txt", value = saved, ranges = {} }
+    emit({
+      type = "snapshot",
+      session_id = opened.session_id,
+      revision = opened.revision,
+      snapshot = {
+        candidates = 2,
+        matched = 2,
+        discovering = false,
+        matching = false,
+        results = { first, restored },
+      },
+    })
+    local prompt = api.nvim_get_current_buf()
+    api.nvim_buf_set_lines(prompt, 0, -1, false, { ".txt" })
+    api.nvim_exec_autocmds("TextChanged", { buffer = prompt })
+    local query = latest("query")
+    emit({
+      type = "snapshot",
+      session_id = opened.session_id,
+      revision = query.revision,
+      snapshot = {
+        candidates = 2,
+        matched = 2,
+        discovering = false,
+        matching = false,
+        results = { first, restored },
+      },
+    })
+    press("<C-c>")
+    MiniTest.expect.equality(latest("save_resume").state.selected.value, saved)
   end, debug.traceback)
   kiri.shutdown()
   package.loaded["kiri.worker"] = original_worker
