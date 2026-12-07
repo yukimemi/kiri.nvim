@@ -50,8 +50,8 @@ local function close(picker, tell_worker)
     end
     state.opts.query = query
     state.opts.preview = picker.show_preview
-    state.selected = query == picker.query and selection_identity(picker.resume_target or picker.results[picker.index])
-      or nil
+    local pending = (picker.discovering or picker.matching) and picker.resume_target
+    state.selected = query == picker.query and selection_identity(pending or picker.results[picker.index]) or nil
     last_picker = state
     if picker.previewable then
       local connection = picker.client
@@ -118,7 +118,6 @@ local function render(picker)
   else
     index = math.max(1, math.min(index, count))
   end
-  picker.index = index
   picker.top = math.max(1, math.min(picker.top, math.max(1, count - height + 1)))
   if index < picker.top then
     picker.top = math.max(1, index)
@@ -343,28 +342,27 @@ local function on_event(event)
   picker.discovering = snapshot.discovering
   picker.matching = snapshot.matching
   picker.error = type(snapshot.error) == "string" and snapshot.error or nil
-  -- If the selected candidate was reranked, keep it selected by its ID.
-  -- If it disappeared, use the closest row that is actually still visible.
+  -- Until explicit navigation, follow the best match. Keep an explicit
+  -- selection (or a restored identity) even through partial snapshots.
   local found
   local target = picker.resume_target
-  for i, item in ipairs(picker.results) do
-    if target then
-      if item.value == target.value and item.line == target.line and item.column == target.column then
+  if target or picker.selected_id ~= nil then
+    for i, item in ipairs(picker.results) do
+      if target then
+        if item.value == target.value and item.line == target.line and item.column == target.column then
+          found = i
+          break
+        end
+      elseif item.id == picker.selected_id then
         found = i
         break
       end
-    elseif item.id == picker.selected_id then
-      found = i
-      break
     end
   end
-  if found or not (picker.discovering or picker.matching) then
-    picker.resume_target = nil
-  end
-  picker.index = found or math.max(1, math.min(picker.index, #picker.results))
-  local selected = picker.results[picker.index]
-  if selected then
-    picker.selected_id = selected.id
+  if target or picker.selected_id == nil then
+    picker.index = found or 1
+  else
+    picker.index = found or math.max(1, math.min(picker.index, #picker.results))
   end
   render(picker)
   update_preview(picker)
