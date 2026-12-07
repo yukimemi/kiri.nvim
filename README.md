@@ -71,6 +71,7 @@ individual picker, for example `require("kiri").files({ height = 30 })`.
 | `j` / `k` | Type characters | Navigate down / up |
 | `gg` / `G` | Type characters | Jump to first / last result |
 | `<C-f>` / `<C-b>` | Default Insert mode behavior | Move one results page down / up |
+| `<C-d>` / `<C-u>` | Scroll preview down / up | Move half a results page down / up |
 | `i` / `a` | Type characters | Enter Insert mode |
 | `q` | Type character | Close picker |
 | `<C-n>` / `<C-p>` or arrows | Navigate | Navigate |
@@ -120,7 +121,7 @@ The files and grep pickers show a floating preview of the selected file to the r
 | Key (in the prompt) | Action |
 | --- | --- |
 | `<M-p>` | Toggle the preview |
-| `<C-d>` / `<C-u>` | Scroll the preview down / up |
+| `<C-d>` / `<C-u>` (Insert mode only) | Scroll the preview down / up |
 
 The preview is on by default. Disable it globally with `setup({ preview = false })` or per picker with `preview = false`. It is hidden automatically while the editor is narrower than 100 columns or the requested picker width is too small for both panes, and returns when there is enough space. Custom item pickers (`pick()`) never show a preview.
 

@@ -166,31 +166,45 @@ local function test_modes()
     { "G<C-b>", 20, 15, 11 },
     { "G<C-f>", 20, 20, 16 },
     { "gg<C-b>", 20, 1, 1 },
+    { "<C-d>", 20, 3, 3 },
+    { "<C-d><C-d><C-u>", 20, 3, 3 },
+    { "G<C-u>", 20, 18, 14 },
+    { "G<C-d>", 20, 20, 16 },
+    { "gg<C-u>", 20, 1, 1 },
+    { "<C-d><C-u>", 1, 1, 1 },
+    { "<C-d>", 20, 2, 2, 1 },
+    { "<C-d><C-u>", 20, 1, 1, 1 },
     { "Ggg<C-f><C-b>", 1, 1, 1 },
   }) do
-    local keys, count, expected, top = unpack(case)
+    local keys, count, expected, top, rows = unpack(case)
+    rows = rows or 5
     child_lua(
       [[
+      local count, rows = ...
       local items = {}
-      for i = 1, ... do
+      for i = 1, count do
         items[i] = ("item %02d"):format(i)
       end
       selected = nil
       kiri.pick(items, function(item)
         selected = item
-      end, { height = 10, sort = "index:asc" })
+      end, { height = rows + 5, sort = "index:asc" })
     ]],
-      count
+      count,
+      rows
     )
     wait_for("child page results", function()
-      return child_lua([[
+      return child_lua(
+        [[
         for _, win in ipairs(vim.api.nvim_list_wins()) do
           if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "kiri_results" then
             return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, 1, false)[1] == "item 01"
-              and vim.api.nvim_win_get_height(win) == 5
+              and vim.api.nvim_win_get_height(win) == ...
           end
         end
-      ]])
+        ]],
+        rows
+      )
     end)
     child_mode("n")
     child_press(keys)
@@ -218,7 +232,7 @@ local function test_modes()
       end
     ]])
   end)
-  child_press("ggG<C-f><C-b><CR>")
+  child_press("ggG<C-f><C-b><C-d><C-u><CR>")
   child_mode("n")
   assert(child_lua("return vim.bo.filetype") == "kiri_prompt", "empty navigation closed the picker")
   child_press("q")
@@ -441,6 +455,14 @@ local ok, err = xpcall(function()
   press("<C-d>")
   local scrolled_row = api.nvim_win_get_cursor(preview_win)[1]
   assert(scrolled_row > 1, "preview did not scroll")
+  press("<C-d>", "n")
+  assert(api.nvim_win_get_cursor(preview_win)[1] == scrolled_row, "normal Ctrl-d scrolled the preview")
+  press("<C-u>", "n")
+  assert(api.nvim_win_get_cursor(preview_win)[1] == scrolled_row, "normal Ctrl-u scrolled the preview")
+  press("<C-u>")
+  assert(api.nvim_win_get_cursor(preview_win)[1] < scrolled_row, "insert Ctrl-u did not scroll the preview")
+  press("<C-d>")
+  scrolled_row = api.nvim_win_get_cursor(preview_win)[1]
   vim.o.lines = 80
   api.nvim_exec_autocmds("VimResized", {})
   assert(vim.fn.bufwinid(assert(preview_buf())) == preview_win)
