@@ -69,6 +69,8 @@ individual picker, for example `require("kiri").files({ height = 30 })`.
 | `<Esc>` | Enter Normal mode | Close picker |
 | `<C-c>` | Close picker | Close picker |
 | `j` / `k` | Type characters | Navigate down / up |
+| `gg` / `G` | Type characters | Jump to first / last result |
+| `<C-f>` / `<C-b>` | Default Insert mode behavior | Move one results page down / up |
 | `i` / `a` | Type characters | Enter Insert mode |
 | `q` | Type character | Close picker |
 | `<C-n>` / `<C-p>` or arrows | Navigate | Navigate |
