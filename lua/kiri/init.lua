@@ -351,6 +351,7 @@ local function on_event(event)
       if target then
         if item.value == target.value and item.line == target.line and item.column == target.column then
           found = i
+          picker.selected_id = item.id
           break
         end
       elseif item.id == picker.selected_id then
