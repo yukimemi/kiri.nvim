@@ -10,14 +10,14 @@ T["preview is hidden while the editor is narrower than 100 columns"] = function(
   eq(layout.compute(99, 40, 1, true), layout.compute(99, 40, 1, false))
 end
 
-T["default picker uses 90 percent width and 75 percent height without a row cap"] = function()
+T["default picker uses 90 percent width and height without a row cap"] = function()
   local geometry = layout.compute(200, 101, 1, false)
   eq(geometry.preview, nil)
   eq(geometry.prompt.width, 178)
   eq(geometry.list.width, 178)
   eq(geometry.prompt.col, 10)
-  eq(geometry.prompt.row, 12)
-  eq(geometry.list.height, 70)
+  eq(geometry.prompt.row, 5)
+  eq(geometry.list.height, 85)
 end
 
 T["fractional sizes measure the whole picker including borders"] = function()

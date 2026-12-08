@@ -45,7 +45,7 @@ require("kiri").setup({
   initial_mode = "insert", -- or "normal"
   ui_select = false, -- opt in to replacing vim.ui.select
   width = 0.9, -- fraction of editor width, or fixed columns
-  height = 0.75, -- fraction of editor height, or fixed rows
+  height = 0.9, -- fraction of editor height, or fixed rows
   -- config = "/path/to/config.toml",
 })
 
@@ -61,7 +61,7 @@ and preview when present. Values from `0` to `1` are fractions of the
 available editor area (excluding the command line); values greater than
 `1` are fixed column or row counts. Sizes are clamped to fit the editor, and
 the picker remains centered and updates on resize. The default is 90% width
-and 75% height, with no fixed row cap. Override either dimension for an
+and 90% height, with no fixed row cap. Override either dimension for an
 individual picker, for example `require("kiri").files({ height = 30 })`.
 
 | Key | Insert mode | Normal mode |
