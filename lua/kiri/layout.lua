@@ -20,7 +20,7 @@ end
 function M.compute(columns, lines, cmdheight, want_preview, requested_width, requested_height)
   local available_lines = lines - cmdheight
   local total_width = extent(requested_width or 0.9, columns, 3)
-  local total_height = extent(requested_height or 0.75, available_lines, 6)
+  local total_height = extent(requested_height or 0.9, available_lines, 6)
   local height = total_height - 5
   local row = math.max(0, math.floor((available_lines - total_height) / 2))
   local col = math.max(0, math.floor((columns - total_width) / 2))

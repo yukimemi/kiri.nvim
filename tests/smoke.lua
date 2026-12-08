@@ -270,7 +270,7 @@ local ok, err = xpcall(function()
   press("<C-c>")
   vim.o.columns = 140
   vim.o.lines = 40
-  kiri.setup({ width = 0.9, height = 0.75 })
+  kiri.setup({ width = 0.9, height = 0.9 })
 
   local first = { text = "same", payload = 1 }
   local second = { text = "same", payload = 2 }
