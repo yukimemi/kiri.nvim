@@ -16,13 +16,70 @@ or run the **Regenerate demo GIF** workflow. No credentials are needed to record
 
 ## Installation
 
-Install the `kiri` executable separately; this plugin requires a `kiri` release that speaks protocol version 2 (live grep and preview). An older worker fails at startup with `incompatible kiri protocol version`. From a local checkout of the Rust repository:
+### rvpm (recommended)
 
-```sh
-cargo install --path crates/kiri-cli --locked
+Add this to your [rvpm](https://github.com/yukimemi/rvpm) `config.toml` and run
+`rvpm sync`:
+
+```toml
+[[plugins]]
+url = "yukimemi/kiri.nvim"
+build = "cargo install kiri-cli --locked"
 ```
 
-Add `kiri.nvim` to Neovim's runtimepath with your plugin manager. For example, with lazy.nvim:
+`build` installs the `kiri` worker from crates.io; Cargo and a Rust toolchain
+are required. Make sure Cargo's `bin` directory is on Neovim's `PATH`. If the
+plugin is already installed, run `rvpm sync --rebuild kiri.nvim` to run the
+hook without waiting for a plugin update. Omit `build` if you manage `kiri`
+separately.
+
+To use the prebuilt release on x64 Windows without a Rust toolchain there,
+replace the `build` line with this template conditional (`is_windows()` needs
+rvpm 3.55.0 or later). The Windows `build_lua` hook uses `curl.exe` and
+`tar.exe` and installs into `%USERPROFILE%\.local\bin`; add that directory to
+Neovim's `PATH`. Linux and macOS still use Cargo.
+
+```toml
+{% if is_windows() %}
+build_lua = '''
+local bin = vim.fs.joinpath(vim.env.USERPROFILE, ".local", "bin")
+local exe = vim.fs.joinpath(bin, "kiri.exe")
+local tmp = vim.fn.tempname()
+local zip = tmp .. ".zip"
+local url = "https://github.com/yukimemi/kiri/releases/latest/download/kiri-x86_64-pc-windows-msvc.zip"
+local function run(args)
+  local result = vim.system(args, { text = true }):wait()
+  assert(result.code == 0, result.stderr)
+end
+vim.fn.mkdir(bin, "p")
+vim.fn.mkdir(tmp, "p")
+run({ "curl.exe", "-fsSL", url, "-o", zip })
+run({ "tar.exe", "-xf", zip, "-C", tmp, "kiri.exe" })
+-- A running kiri.exe cannot be overwritten, but it can be renamed.
+for _, old in ipairs(vim.fn.glob(exe .. ".*.old", false, true)) do
+  vim.fn.delete(old)
+end
+if vim.uv.fs_stat(exe) then
+  assert(os.rename(exe, ("%s.%d.old"):format(exe, vim.uv.hrtime())))
+end
+assert(vim.uv.fs_copyfile(vim.fs.joinpath(tmp, "kiri.exe"), exe))
+vim.fn.delete(zip)
+vim.fn.delete(tmp, "rf")
+'''
+{% else %}
+build = "cargo install kiri-cli --locked"
+{% endif %}
+```
+
+### Other plugin managers
+
+Install `kiri` from the [release downloads](https://github.com/yukimemi/kiri/releases/latest)
+or run `cargo install kiri-cli --locked`. Put the executable on Neovim's
+`PATH` or set `bin` to its absolute path in `setup()`. The worker must speak
+protocol version 2; older workers fail with `incompatible kiri protocol version`.
+
+Then add the plugin to Neovim's runtimepath. For example, with
+[lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
 {
