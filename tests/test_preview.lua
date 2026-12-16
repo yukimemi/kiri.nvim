@@ -32,16 +32,16 @@ T["only the reply to the latest request of the open picker is accepted"] = funct
 end
 
 T["a preview is keyed by file and line, not by search candidate id"] = function()
-  eq(preview.key({ id = 1, value = "/a" }), preview.key({ id = 9, value = "/a" }))
-  assert(preview.key({ id = 1, value = "/a", line = 3 }) ~= preview.key({ id = 1, value = "/a", line = 4 }))
-  assert(preview.key({ id = 1, value = "/a", line = 3 }) ~= preview.key({ id = 1, value = "/b", line = 3 }))
+  eq(preview.key({ id = 1, path = "/a" }), preview.key({ id = 9, path = "/a" }))
+  assert(preview.key({ path = "/a", line = 3 }) ~= preview.key({ path = "/a", line = 4 }))
+  assert(preview.key({ path = "/a", line = 3 }) ~= preview.key({ path = "/b", line = 3 }))
 end
 
 T["the request centers grep hits and starts files at the top"] = function()
-  local grep = preview.request({ value = "C:\\repo\\a.rs", line = 40 }, 20)
+  local grep = preview.request({ path = "C:\\repo\\a.rs", line = 40 }, 20)
   eq(grep, { type = "preview", path = "C:\\repo\\a.rs", line = 40, before = 11, after = 20 })
-  eq(preview.request({ value = "/a" }, 1).line, nil)
-  eq(preview.request({ value = "/a" }, 0).after, 1)
+  eq(preview.request({ path = "/a" }, 1).line, nil)
+  eq(preview.request({ path = "/a" }, 0).after, 1)
 end
 
 T["topline centers the focus but uses the whole window"] = function()

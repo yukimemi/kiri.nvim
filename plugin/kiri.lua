@@ -11,6 +11,18 @@ vim.api.nvim_create_user_command("KiriGrep", function(command)
   require("kiri").grep({ cwd = command.fargs[1] })
 end, { nargs = "?", complete = "dir", desc = "Live grep with kiri" })
 
+vim.api.nvim_create_user_command("KiriGitFiles", function(command)
+  require("kiri").git_files({ cwd = command.fargs[1] })
+end, { nargs = "?", complete = "dir", desc = "Find tracked Git files with kiri" })
+
+vim.api.nvim_create_user_command("KiriBuffers", function()
+  require("kiri").buffers()
+end, { desc = "Find buffers with kiri" })
+
+vim.api.nvim_create_user_command("KiriDiagnostics", function()
+  require("kiri").diagnostics()
+end, { desc = "Find diagnostics with kiri" })
+
 vim.api.nvim_create_user_command("KiriResume", function()
   require("kiri").resume()
 end, { desc = "Resume the last kiri picker" })
