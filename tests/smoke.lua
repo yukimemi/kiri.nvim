@@ -272,10 +272,15 @@ local ok, err = xpcall(function()
   vim.o.lines = 40
   kiri.setup({ width = 0.9, height = 0.9 })
 
-  local first = { text = "same", payload = 1 }
-  local second = { text = "same", payload = 2 }
+  local first = { text = "same", payload = 1, target = { bufnr = 0, line = "production" } }
+  local second = { text = "same", payload = 2, target = "staging" }
+  local different = setmetatable({ text = "different" }, {
+    __index = function(_, key)
+      error("unknown field " .. key)
+    end,
+  })
   local selected
-  kiri.pick({ first, second, "different" }, function(item)
+  kiri.pick({ first, second, different }, function(item)
     selected = item
   end, { query = "different", matcher = "exact", sort = "index:asc" })
   wait_for_results({ "different" })
@@ -283,6 +288,7 @@ local ok, err = xpcall(function()
   api.nvim_buf_set_lines(prompt, 0, -1, false, { "same" })
   api.nvim_exec_autocmds("TextChanged", { buffer = prompt })
   wait_for_results({ "same", "same" })
+  assert(floats() == 2, "legacy metadata opened a preview")
   press("<C-n>")
   press("<CR>")
   assert(selected == second, "custom picker lost the selected item's identity")
@@ -352,6 +358,14 @@ local ok, err = xpcall(function()
   wait_for_results({ "same", "same" })
   press("<CR>")
   assert(selected == second and #calls == 6, "resume lost custom item identity or replayed a select")
+
+  local deploy = { text = "Deploy", target = "staging" }
+  kiri.pick({ deploy }, function(item)
+    selected = item
+  end, { preview = false })
+  wait_for_results({ "Deploy" })
+  press("<CR>")
+  assert(selected == deploy, "custom picker with preview disabled lost the selected item's identity")
 
   kiri.files({ cwd = root .. "/files", matcher = "exact", query = "file" })
   wait_for_results({ "日本語 file.txt" })
@@ -494,6 +508,90 @@ local ok, err = xpcall(function()
   press("<C-c>")
   vim.wait(200)
   assert(floats() == 0 and preview_buf() == nil, "stale preview survived its picker")
+
+  local function wait_for_preview_line(line)
+    wait_for("preview containing " .. line, function()
+      local buf = preview_buf()
+      return buf and vim.tbl_contains(api.nvim_buf_get_lines(buf, 0, -1, false), line)
+    end)
+  end
+
+  local target_file = root .. "/tree/src/main.rs"
+  local missing = root .. "/files/missing.txt"
+  local same = {
+    { text = "same target", target = { path = missing } },
+    { text = "same target", target = { path = target_file, line = 3, column = 4 } },
+  }
+  kiri.pick(same, { empty_query_sort = "index:asc" })
+  wait_for_results({ "same target", "same target" })
+  wait_for("missing file preview", function()
+    local buf = preview_buf()
+    return buf and api.nvim_buf_get_lines(buf, 0, 1, false)[1]:match("^%[error:")
+  end)
+  press("<C-n>")
+  wait_for_preview_line("fn needle() {}")
+  press("<CR>")
+  assert(cursor_in("main.rs") and vim.deep_equal(api.nvim_win_get_cursor(0), { 3, 3 }))
+  kiri.resume()
+  wait_for_results({ "same target", "same target" })
+  wait_for_preview_line("fn needle() {}")
+  press("<C-c>")
+
+  local bufnr = api.nvim_get_current_buf()
+  api.nvim_buf_set_lines(bufnr, 2, 3, false, { "unsaved text is what we want" })
+  -- Switch away so this tests jumping into a buffer, not only moving its cursor.
+  local unnamed = api.nvim_create_buf(true, false)
+  api.nvim_buf_set_lines(unnamed, 0, -1, false, { "unsaved unnamed buffer" })
+  api.nvim_set_current_buf(unnamed)
+  kiri.buffers({ query = "main.rs", matcher = "exact" })
+  wait_for_preview_line("unsaved text is what we want")
+  press("<CR>")
+  assert(api.nvim_get_current_buf() == bufnr)
+  api.nvim_set_current_buf(unnamed)
+  local custom_target = { text = "Open unsaved file", target = { bufnr = bufnr } }
+  kiri.pick({ custom_target }, function(item)
+    selected = item
+  end)
+  wait_for_results({ "Open unsaved file" })
+  wait_for_preview_line("unsaved text is what we want")
+  press("<CR>")
+  assert(selected == custom_target and api.nvim_get_current_buf() == unnamed)
+
+  kiri.buffers({ query = "#" .. unnamed, matcher = "exact" })
+  wait_for_preview_line("unsaved unnamed buffer")
+  press("<CR>")
+  assert(api.nvim_get_current_buf() == unnamed)
+
+  local diag_ns = api.nvim_create_namespace("kiri-smoke-diagnostics")
+  vim.diagnostic.set(diag_ns, bufnr, {
+    { lnum = 2, col = 8, message = "diagnostic needle", severity = vim.diagnostic.severity.ERROR },
+    { lnum = 1, col = 0, message = "diagnostic warning", severity = vim.diagnostic.severity.WARN },
+  })
+  kiri.diagnostics({ query = "diagnostic", matcher = "exact", severity = vim.diagnostic.severity.ERROR })
+  wait_for("filtered diagnostic", function()
+    local lines = results()
+    return #lines == 1 and lines[1]:find("diagnostic needle", 1, true) ~= nil
+  end)
+  wait_for_preview_line("unsaved text is what we want")
+  press("<CR>")
+  assert(api.nvim_get_current_buf() == bufnr and vim.deep_equal(api.nvim_win_get_cursor(0), { 3, 8 }))
+
+  local git_root = root .. "/git"
+  vim.fn.mkdir(git_root .. "/subdir", "p")
+  vim.fn.writefile({ "tracked content" }, git_root .. "/日本語 tracked.txt")
+  vim.fn.writefile({ "untracked content" }, git_root .. "/untracked.txt")
+  local function git(...)
+    local cmd = { "git", "-C", git_root, ... }
+    local result = vim.system(cmd, { text = true }):wait(3000)
+    assert(result.code == 0, result.stderr)
+  end
+  git("init", "--quiet")
+  git("add", "--", "日本語 tracked.txt")
+  kiri.git_files({ cwd = git_root .. "/subdir" })
+  wait_for_results({ "日本語 tracked.txt" })
+  wait_for_preview_line("tracked content")
+  press("<CR>")
+  assert(cursor_in("日本語 tracked.txt"))
 
   -- Shutdown may run the select cancellation callback while draining
   -- the old worker. A picker opened by that callback must stay managed.

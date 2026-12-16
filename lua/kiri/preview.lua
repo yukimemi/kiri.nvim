@@ -8,25 +8,49 @@ M.HIGHLIGHT_MAX_LINES = 150
 ---Delay between a selection change and its preview request.
 M.DEBOUNCE_MS = 30
 
----Identity of what a hit displays: preview content depends only on the file
----and the focused line, so the same file/line keeps its preview across queries.
----@param hit table a snapshot match
----@return string
-function M.key(hit)
-  return hit.value .. "\0" .. (hit.line or 0)
+---The preview is keyed by its target, not by the candidate ID.
+function M.key(target)
+  local identity = target.path
+  if target.bufnr then
+    local tick = api.nvim_buf_is_valid(target.bufnr) and api.nvim_buf_get_changedtick(target.bufnr) or -1
+    identity = ("%d\0%d"):format(target.bufnr, tick)
+  end
+  return identity .. "\0" .. (target.line or 0)
 end
 
 ---Build the `preview` request for the selected hit (without the ids the
 ---transport adds). The window is `before` lines above and `after` below the hit.
----@param hit table a snapshot match; `line` is set for grep hits
+---@param target table a file path and optional focus line
 ---@param height integer preview window height
-function M.request(hit, height)
+function M.request(target, height)
   return {
     type = "preview",
-    path = hit.value,
-    line = hit.line,
+    path = target.path,
+    line = target.line,
     before = math.max(1, math.floor(height / 2) + 1),
     after = math.max(1, height),
+  }
+end
+
+---Read only the preview window from a live Neovim buffer.
+function M.from_buffer(target, height)
+  local buf = target.bufnr
+  if not api.nvim_buf_is_loaded(buf) then
+    return { path = "", bufnr = buf, lines = {}, error = "buffer is no longer loaded" }
+  end
+  local count = api.nvim_buf_line_count(buf)
+  local focus = target.line and math.max(1, math.min(target.line, count))
+  local before = math.floor(height / 2) + 1
+  local start_line = focus and math.max(1, focus - before) or 1
+  local finish = math.min(count, focus and (focus + height) or (before + height + 1))
+  return {
+    path = api.nvim_buf_get_name(buf),
+    bufnr = buf,
+    filetype = vim.bo[buf].filetype,
+    start_line = start_line,
+    focus = focus,
+    lines = api.nvim_buf_get_lines(buf, start_line - 1, finish, false),
+    truncated = finish < count,
   }
 end
 
@@ -78,13 +102,14 @@ local function content(preview)
   return lines, preview.start_line
 end
 
-local function highlight(buf, path, count)
+local function highlight(buf, preview, count)
   pcall(vim.treesitter.stop, buf)
   vim.bo[buf].syntax = ""
-  if count > M.HIGHLIGHT_MAX_LINES then
-    return
+  local ft
+  if count <= M.HIGHLIGHT_MAX_LINES then
+    ft = preview.filetype or vim.filetype.match({ filename = preview.path })
+    ft = ft ~= "" and ft or nil
   end
-  local ft = vim.filetype.match({ filename = path })
   vim.b[buf].kiri_filetype = ft
   if not ft then
     return
@@ -113,6 +138,7 @@ function M.render(win, preview)
     first
     and previous_first
     and vim.b[buf].kiri_preview == preview.path
+    and vim.b[buf].kiri_preview_bufnr == preview.bufnr
     and vim.b[buf].kiri_preview_focus == focus
   then
     view = api.nvim_win_call(win, vim.fn.winsaveview)
@@ -123,9 +149,10 @@ function M.render(win, preview)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   vim.b[buf].kiri_preview = preview.path
+  vim.b[buf].kiri_preview_bufnr = preview.bufnr
   vim.b[buf].kiri_preview_start_line = first
   vim.b[buf].kiri_preview_focus = focus
-  highlight(buf, preview.path, first and #lines or math.huge)
+  highlight(buf, preview, first and #lines or math.huge)
   local focus_row
   if first then
     local width = #tostring(first + #lines - 1)
@@ -176,6 +203,7 @@ function M.clear(win)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   vim.b[buf].kiri_preview = nil
+  vim.b[buf].kiri_preview_bufnr = nil
   vim.b[buf].kiri_preview_start_line = nil
   vim.b[buf].kiri_preview_focus = nil
   vim.wo[win].cursorline = false

@@ -120,14 +120,19 @@ Options: `cwd`, `query`, `matcher`, `case_sensitive`, `limit`, `hidden`, `respec
 
 ### Preview
 
-The files and grep pickers show a floating preview of the selected file to the right of the list. A grep hit is previewed centered on its line (highlighted); a file is previewed from the top. The preview is requested asynchronously from the worker after a short pause (about 30 ms), so typing and navigation never wait for it, and a preview that arrives after the selection changed or the picker closed is discarded. Binary files and unreadable files show a placeholder, and `…` marks content that continues past the window.
+Pickers with file or buffer targets show a floating preview to the right of
+the list. A target with a line number is centered and highlighted; other
+targets are previewed from the top. Disk previews are requested asynchronously
+from the worker after a short pause (about 30 ms). A reply that arrives after
+the selection changed or the picker closed is discarded. Binary and unreadable
+files show a placeholder; `…` marks content past the preview.
 
 | Key (in the prompt) | Action |
 | --- | --- |
 | `<M-p>` | Toggle the preview |
 | `<C-d>` / `<C-u>` (Insert mode only) | Scroll the preview down / up |
 
-The preview is on by default. Disable it globally with `setup({ preview = false })` or per picker with `preview = false`. It is hidden automatically while the editor is narrower than 100 columns or the requested picker width is too small for both panes, and returns when there is enough space. Custom item pickers (`pick()`) never show a preview.
+The preview is on by default. Disable it globally with `setup({ preview = false })` or per picker with `preview = false`. It is hidden automatically while the editor is narrower than 100 columns or the requested picker width is too small for both panes, and returns when there is enough space. Plain custom items without a target do not have a preview.
 
 Custom items preserve their identity, even with duplicate labels:
 
@@ -155,6 +160,52 @@ calls `on_choice(nil, nil)` when dismissed. Empty lists are cancelled without
 starting a worker. Use `setup({ ui_select = false })` to restore the previous
 selection UI.
 
+### Built-in sources
+
+| Command | Lua | Candidates |
+| --- | --- | --- |
+| `:KiriGitFiles [directory]` | `require("kiri").git_files({ cwd = "." })` | Tracked files in the containing Git repository |
+| `:KiriBuffers` | `require("kiri").buffers()` | Listed buffers, including unnamed buffers |
+| `:KiriDiagnostics` | `require("kiri").diagnostics()` | Diagnostics from all buffers by default |
+
+Git files requires `git` on `PATH` and a `kiri` worker with Git discovery
+support. It reads the index of the containing repository, so a path deleted
+from the working tree can still appear and will report that it cannot be
+opened. Git file searches resume within Neovim only.
+
+To limit diagnostics to the current buffer, pass `{ bufnr = 0 }`. Pass
+`{ severity = vim.diagnostic.severity.ERROR }` to show only errors. Entries
+preview and jump to the diagnostic location. Modified buffers are previewed
+from memory, not from disk.
+
+### Custom sources
+
+Collect candidates however you like: a Neovim API, another plugin, or a
+one-shot command run with `vim.system`. Pass the resulting list to `pick()`:
+
+```lua
+require("kiri").pick({
+  { text = "Project notes", target = { path = "notes.md" } },
+  { text = "Current edit", target = { bufnr = 0, line = 15, column = 3 } },
+}, { title = "Places", empty_query_sort = "index:asc" })
+```
+
+`text` is the searchable label. A target has either a `path` (relative to
+the working directory at invocation, or absolute) or a `bufnr` (`0` captures
+the current buffer). `line` and `column` are optional and 1-based; the
+column counts bytes. Without a callback, each item needs a target and
+`<CR>` opens it. Pass
+`pick(items, on_select, opts)` to replace that action; `on_select` still
+receives the original item, including extra fields, even if labels repeat.
+With a custom callback, recognized targets can still be previewed; other
+`target` values are treated as application metadata.
+
+Custom file targets use the native worker's file preview. If the preview
+says `items cannot be previewed`, update the `kiri` executable to a build
+that supports file preview for custom items. Buffer previews do not need
+that worker change. Custom pickers resume within Neovim only; resuming
+restores the original list, not a fresh call to its source.
+
 ## Development
 
 ```sh
@@ -175,7 +226,13 @@ For the end-to-end smoke test, first build the Rust worker in the separate `kiri
 nvim --headless -u NONE --cmd "set rtp+=." -l tests/smoke.lua
 ```
 
-The latter exercises real IPC, query revisions, custom item identity, Unicode file selection, live grep (including a Migemo query and opening a hit at its line and column), preview events and worker shutdown; it does not require a Rust checkout on the plugin runtimepath.
+The latter exercises real IPC, query revisions, custom item identity, Unicode
+file selection, live grep, preview, built-in sources, and worker shutdown.
+To exercise a Git index larger than a protocol frame:
+
+```sh
+nvim --headless -u NONE --cmd "set rtp+=." -l tests/git_files_smoke.lua
+```
 
 To exercise shared resume with a worker that supports it, also run:
 

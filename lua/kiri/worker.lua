@@ -178,6 +178,7 @@ function M.start(opts, on_event, on_error)
       else
         self.ready = true
         self.resume_enabled = event.resume == true
+        self.git_files_enabled = event.git_files == true
         local callbacks = self.ready_callbacks
         self.ready_callbacks = {}
         if not self.closing then

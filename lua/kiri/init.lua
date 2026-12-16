@@ -2,6 +2,7 @@ local transport = require("kiri.worker")
 local layout = require("kiri.layout")
 local location = require("kiri.location")
 local preview = require("kiri.preview")
+local sources = require("kiri.sources")
 local api = vim.api
 local uv = vim.uv or vim.loop
 local M = {}
@@ -10,6 +11,7 @@ local settings = { bin = "kiri", preview = true, initial_mode = "insert" }
 local client, active
 local last_picker
 local pending_resume, reopen_shared
+local pending_git
 local previous_select
 local next_session = 0
 
@@ -38,6 +40,10 @@ local function no_picker()
   vim.notify("No picker to resume", vim.log.levels.INFO, { title = "kiri" })
 end
 
+local function shared_resume_source(source)
+  return source.type == "files" or source.type == "grep"
+end
+
 local function close(picker, tell_worker)
   if picker.closed then
     return
@@ -53,7 +59,7 @@ local function close(picker, tell_worker)
     local pending = (picker.discovering or picker.matching) and picker.resume_target
     state.selected = query == picker.query and selection_identity(pending or picker.results[picker.index]) or nil
     last_picker = state
-    if picker.previewable then
+    if shared_resume_source(state.source) then
       local connection = picker.client
       local wire = {
         source = state.source,
@@ -175,15 +181,34 @@ local function preview_valid(picker)
   return not picker.closed and picker.preview_win ~= nil and api.nvim_win_is_valid(picker.preview_win)
 end
 
+local function file_preview(path, hit)
+  return { path = path, line = hit.line }
+end
+
+local function preview_target(picker)
+  local selected = picker.results[picker.index]
+  if not selected then
+    return nil
+  end
+  local target = picker.resolve_target(selected.value, selected)
+  if target and target.bufnr and api.nvim_buf_is_valid(target.bufnr) and not api.nvim_buf_is_loaded(target.bufnr) then
+    local name = api.nvim_buf_get_name(target.bufnr)
+    if name ~= "" then
+      return { path = name, line = target.line }
+    end
+  end
+  return target
+end
+
 -- Debounce selection changes and preview growth. Keep the larger slice on
 -- shrink, and discard replies for a superseded hit or requested height.
 local function update_preview(picker)
   if not preview_valid(picker) then
     return
   end
-  local selected = picker.results[picker.index]
+  local target = preview_target(picker)
   local height = api.nvim_win_get_height(picker.preview_win)
-  local key = selected and preview.key(selected)
+  local key = target and preview.key(target)
   if key == picker.preview_key and (not key or height <= picker.preview_requested_height) then
     return
   end
@@ -193,7 +218,7 @@ local function update_preview(picker)
   if picker.preview_timer then
     picker.preview_timer:stop()
   end
-  if not selected then
+  if not target then
     preview.clear(picker.preview_win)
     return
   end
@@ -205,7 +230,11 @@ local function update_preview(picker)
       if picker.preview_key ~= key or picker.preview_requested_height ~= height or not preview_valid(picker) then
         return
       end
-      local id = request(picker, preview.request(selected, height))
+      if target.bufnr then
+        preview.render(picker.preview_win, preview.from_buffer(target, height))
+        return
+      end
+      local id = request(picker, preview.request(target, height))
       if id then
         picker.preview_pending = { request_id = id, key = key }
       end
@@ -386,6 +415,7 @@ local function connect()
       close(active, false)
     end
     pending_resume = nil
+    pending_git = nil
     client = nil
     notify(message)
   end)
@@ -466,8 +496,9 @@ local function buffer()
   return buf
 end
 
-local function open(source, action, opts, on_cancel, resume_target)
+local function open(source, action, opts, on_cancel, resume_target, resolve_target)
   pending_resume = nil
+  pending_git = nil
   local connection = connect()
   if not connection then
     if on_cancel then
@@ -475,24 +506,52 @@ local function open(source, action, opts, on_cancel, resume_target)
     end
     return
   end
+  if source.type == "git_files" then
+    if not connection.ready then
+      local token, origin = {}, api.nvim_get_current_win()
+      pending_git = token
+      connection:when_ready(function()
+        if pending_git == token then
+          pending_git = nil
+          if api.nvim_get_current_win() == origin then
+            open(source, action, opts, on_cancel, resume_target, resolve_target)
+          end
+        end
+      end)
+      return
+    end
+    if not connection.git_files_enabled then
+      notify("Update the kiri worker to use the Git files picker")
+      return
+    end
+  end
   if active then
     close(active, true)
   end
   next_session = next_session + 1
   local query = (opts.query or ""):gsub("[\r\n]", " ")
+  if source.type ~= "items" then
+    resolve_target = file_preview
+  end
   local picker = {
     id = next_session,
     client = connection,
     origin = api.nvim_get_current_win(),
     files = source.type == "files",
-    previewable = source.type ~= "items",
+    previewable = resolve_target ~= nil,
+    resolve_target = resolve_target,
     grep = source.type == "grep",
     show_preview = opts.preview == nil and settings.preview ~= false or opts.preview == true,
     width = opts.width or settings.width,
     height = opts.height or settings.height,
     action = action,
     on_cancel = on_cancel,
-    resume = not on_cancel and { source = source, action = action, opts = vim.tbl_extend("force", {}, opts) } or nil,
+    resume = not on_cancel and {
+      source = source,
+      action = action,
+      opts = vim.tbl_extend("force", {}, opts),
+      resolve_target = resolve_target,
+    } or nil,
     resume_target = resume_target,
     query = query,
     revision = 0,
@@ -658,16 +717,17 @@ local function resume_local()
     no_picker()
     return
   end
-  open(last_picker.source, last_picker.action, last_picker.opts, nil, last_picker.selected)
+  open(last_picker.source, last_picker.action, last_picker.opts, nil, last_picker.selected, last_picker.resolve_target)
 end
 
 ---Reopen a file/grep search from the shared store, or a local custom picker.
 function M.resume()
   pending_resume = nil
+  pending_git = nil
   if active and active.resume then
     close(active, true)
   end
-  if last_picker and last_picker.source.type == "items" then
+  if last_picker and not shared_resume_source(last_picker.source) then
     resume_local()
     return
   end
@@ -702,16 +762,43 @@ local function open_file(path)
   api.nvim_set_current_buf(buf)
 end
 
-local function open_hit(path, hit)
-  open_file(path)
+local function jump(line, column)
+  if type(line) ~= "number" then
+    return
+  end
   local buf = api.nvim_get_current_buf()
-  local position = location.cursor(hit.line, hit.column, api.nvim_buf_line_count(buf), function(row)
+  local position = location.cursor(line, column, api.nvim_buf_line_count(buf), function(row)
     return api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
   end)
   if position then
     api.nvim_win_set_cursor(0, position)
     vim.cmd.normal({ args = { "zvzz" }, bang = true })
   end
+end
+
+local function open_hit(path, hit)
+  open_file(path)
+  jump(hit.line, hit.column)
+end
+
+local function open_existing_file(path)
+  local stat = uv.fs_stat(path)
+  if not stat or stat.type ~= "file" then
+    error("not a readable file: " .. path)
+  end
+  open_file(path)
+end
+
+local function open_target(target)
+  if target.bufnr then
+    if not api.nvim_buf_is_valid(target.bufnr) then
+      error("buffer no longer exists")
+    end
+    api.nvim_set_current_buf(target.bufnr)
+  else
+    open_existing_file(target.path)
+  end
+  jump(target.line, target.column)
 end
 
 reopen_shared = function(state)
@@ -759,30 +846,81 @@ function M.grep(opts)
   open({ type = "grep", root = root, options = next(files) and files or nil }, open_hit, opts)
 end
 
+local function valid_coordinate(value)
+  return value == nil or (type(value) == "number" and value >= 1 and value <= 0xffffffff and value % 1 == 0)
+end
+
 local function pick_items(items, format_item, on_select, opts, on_cancel)
-  local wire, originals = {}, {}
+  local wire, targets = {}, {}
+  local originals = on_select and {} or nil
   for i, item in ipairs(items) do
     local text = format_item(item)
     assert(type(text) == "string", "kiri items must be strings or tables with a text field")
-    local value = tostring(i)
-    wire[i] = { text = text, value = value }
-    originals[value] = item
+    wire[i] = { text = text, value = tostring(i) }
+    if originals then
+      originals[i] = item
+    end
+    local target = not on_cancel and type(item) == "table" and rawget(item, "target")
+    if type(target) == "table" then
+      local path, bufnr = rawget(target, "path"), rawget(target, "bufnr")
+      local line, column = rawget(target, "line"), rawget(target, "column")
+      local is_path = type(path) == "string" and path ~= "" and bufnr == nil
+      local is_buffer = type(bufnr) == "number" and bufnr >= 0 and bufnr % 1 == 0 and path == nil
+      if (is_path or is_buffer) and valid_coordinate(line) and valid_coordinate(column) then
+        targets[i] = {
+          path = is_path and vim.fn.fnamemodify(path, ":p") or nil,
+          bufnr = is_buffer and (bufnr == 0 and api.nvim_get_current_buf() or bufnr) or nil,
+          line = line,
+          column = column,
+        }
+      end
+    end
+    assert(on_select or targets[i], "kiri items without a callback require a valid file or buffer target")
   end
+  local resolve_target = next(targets) and function(value)
+    return targets[tonumber(value)]
+  end or nil
   open({ type = "items", items = wire }, function(value)
-    on_select(originals[value], tonumber(value))
-  end, opts, on_cancel)
+    local index = tonumber(value)
+    if on_select then
+      on_select(originals[index], index)
+    else
+      open_target(targets[index])
+    end
+  end, opts, on_cancel, nil, resolve_target)
 end
 
----Pick from strings or { text = string, ... } tables. The callback receives
----the original item, not a serialized copy. Duplicate labels stay distinct.
+---Pick from strings or { text = string, target? = table, ... } items.
+---Omit the callback to open the target. Callbacks receive the original item.
 function M.pick(items, on_select, opts)
   assert(type(items) == "table", "kiri items must be a table")
-  assert(type(on_select) == "function", "kiri on_select must be a function")
+  if type(on_select) == "table" and opts == nil then
+    opts, on_select = on_select, nil
+  end
+  assert(on_select == nil or type(on_select) == "function", "kiri on_select must be a function")
   pick_items(items, function(item)
     return type(item) == "table" and item.text or item
-  end, function(item)
+  end, on_select and function(item)
     on_select(item)
-  end, opts or {})
+  end or nil, opts or {})
+end
+
+---Browse the current repository's tracked files.
+function M.git_files(opts)
+  opts = vim.tbl_extend("keep", opts or {}, { title = "Git files" })
+  local root = vim.fn.fnamemodify(opts.cwd or vim.fn.getcwd(), ":p")
+  open({ type = "git_files", root = root }, open_existing_file, opts)
+end
+
+---Browse listed Neovim buffers.
+function M.buffers(opts)
+  M.pick(sources.buffers(), vim.tbl_extend("keep", opts or {}, { title = "Buffers" }))
+end
+
+---Browse Neovim diagnostics. Set opts.bufnr to limit the picker to one buffer.
+function M.diagnostics(opts)
+  opts = vim.tbl_extend("keep", opts or {}, { title = "Diagnostics" })
+  M.pick(sources.diagnostics(opts), opts)
 end
 
 ---A vim.ui.select-compatible picker.
@@ -824,6 +962,7 @@ end
 
 function M.shutdown()
   pending_resume = nil
+  pending_git = nil
   if active then
     close(active, true)
   end
