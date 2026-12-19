@@ -1,7 +1,7 @@
 local T = MiniTest.new_set()
 local eq = MiniTest.expect.equality
 
-T["styled UTF-8 labels render beneath match highlights and clear on old snapshots"] = function()
+T["styled UTF-8 labels do not style matches and clear when styles are absent"] = function()
   local api = vim.api
   local original_worker = package.loaded["kiri.worker"]
   local original_kiri = package.loaded.kiri
@@ -63,10 +63,12 @@ T["styled UTF-8 labels render beneath match highlights and clear on old snapshot
     snapshot({ { start = 0, ["end"] = 6, style = "accent" }, { start = 7, ["end"] = 10, style = "muted" } })
     eq(api.nvim_buf_get_lines(buf, 0, -1, false), { "資料 dir" })
     local styled = highlights()
-    eq({ styled.KiriLabelAccent[1], styled.KiriLabelAccent[2] }, { 0, 6 })
+    eq({ styled.KiriLabelAccent[1], styled.KiriLabelAccent[2] }, { 0, 3 })
     eq({ styled.KiriLabelMuted[1], styled.KiriLabelMuted[2] }, { 7, 10 })
     eq({ styled.Search[1], styled.Search[2] }, { 3, 6 })
-    eq(styled.Search[3] > styled.KiriLabelAccent[3], true)
+
+    snapshot(vim.NIL)
+    eq(highlights(), { Search = styled.Search })
 
     snapshot(nil)
     eq(highlights(), { Search = styled.Search })

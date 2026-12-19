@@ -15,7 +15,6 @@ local pending_git
 local previous_select
 local next_session = 0
 local style_groups = { accent = "KiriLabelAccent", muted = "KiriLabelMuted" }
-local label_priority = 100
 
 local function define_highlights()
   api.nvim_set_hl(0, style_groups.accent, { default = true, link = "Special" })
@@ -125,6 +124,36 @@ local function close(picker, tell_worker)
   end
 end
 
+local function highlight_label_parts(buf, row, width, styles, ranges)
+  if type(styles) ~= "table" then
+    return
+  end
+  -- Both lists arrive sorted by byte offset. Leave matches completely unstyled
+  -- here so Search can inherit the ordinary foreground when it has none.
+  local range_index = 1
+  for _, span in ipairs(styles) do
+    local group = style_groups[span.style]
+    local start_col = math.max(0, span.start)
+    local end_col = math.min(width, span["end"])
+    if group and start_col < end_col then
+      while ranges[range_index] and ranges[range_index][1] < end_col do
+        local range = ranges[range_index]
+        if start_col < range[1] then
+          api.nvim_buf_add_highlight(buf, ns, group, row, start_col, range[1])
+        end
+        start_col = math.max(start_col, range[2])
+        if range[2] > end_col then
+          break
+        end
+        range_index = range_index + 1
+      end
+      if start_col < end_col then
+        api.nvim_buf_add_highlight(buf, ns, group, row, start_col, end_col)
+      end
+    end
+  end
+end
+
 local function render(picker)
   if picker.closed or not api.nvim_win_is_valid(picker.list_win) then
     return
@@ -165,29 +194,12 @@ local function render(picker)
     if i == index then
       api.nvim_buf_set_extmark(picker.list_buf, ns, row, 0, { line_hl_group = "Visual" })
     end
-    if result.styles then
-      for _, span in ipairs(result.styles) do
-        local group = style_groups[span.style]
-        local start_col = math.max(0, span.start)
-        local end_col = math.min(width, span["end"])
-        if group and start_col < end_col then
-          api.nvim_buf_set_extmark(picker.list_buf, ns, row, start_col, {
-            end_col = end_col,
-            hl_group = group,
-            priority = label_priority,
-          })
-        end
-      end
-    end
+    highlight_label_parts(picker.list_buf, row, width, result.styles, result.ranges)
     for _, range in ipairs(result.ranges) do
       local start_col = math.max(0, range[1])
       local end_col = math.min(width, range[2])
       if start_col < end_col then
-        api.nvim_buf_set_extmark(picker.list_buf, ns, row, start_col, {
-          end_col = end_col,
-          hl_group = "Search",
-          priority = label_priority + 1,
-        })
+        api.nvim_buf_add_highlight(picker.list_buf, ns, "Search", row, start_col, end_col)
       end
     end
   end
