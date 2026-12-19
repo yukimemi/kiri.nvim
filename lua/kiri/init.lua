@@ -14,6 +14,19 @@ local pending_resume, reopen_shared
 local pending_git
 local previous_select
 local next_session = 0
+local style_groups = { accent = "KiriLabelAccent", muted = "KiriLabelMuted" }
+local label_priority = 100
+
+local function define_highlights()
+  api.nvim_set_hl(0, style_groups.accent, { default = true, link = "Special" })
+  api.nvim_set_hl(0, style_groups.muted, { default = true, link = "Comment" })
+end
+
+define_highlights()
+api.nvim_create_autocmd("ColorScheme", {
+  group = api.nvim_create_augroup("KiriLabelHighlights", { clear = true }),
+  callback = define_highlights,
+})
 
 local function notify(message)
   vim.notify(message, vim.log.levels.ERROR, { title = "kiri" })
@@ -147,14 +160,34 @@ local function render(picker)
   api.nvim_buf_clear_namespace(picker.list_buf, ns, 0, -1)
   for i = picker.top, last do
     local row = i - picker.top
+    local result = picker.results[i]
+    local width = #lines[row + 1]
     if i == index then
       api.nvim_buf_set_extmark(picker.list_buf, ns, row, 0, { line_hl_group = "Visual" })
     end
-    for _, range in ipairs(picker.results[i].ranges) do
+    if result.styles then
+      for _, span in ipairs(result.styles) do
+        local group = style_groups[span.style]
+        local start_col = math.max(0, span.start)
+        local end_col = math.min(width, span["end"])
+        if group and start_col < end_col then
+          api.nvim_buf_set_extmark(picker.list_buf, ns, row, start_col, {
+            end_col = end_col,
+            hl_group = group,
+            priority = label_priority,
+          })
+        end
+      end
+    end
+    for _, range in ipairs(result.ranges) do
       local start_col = math.max(0, range[1])
-      local end_col = math.min(#lines[row + 1], range[2])
+      local end_col = math.min(width, range[2])
       if start_col < end_col then
-        api.nvim_buf_add_highlight(picker.list_buf, ns, "Search", row, start_col, end_col)
+        api.nvim_buf_set_extmark(picker.list_buf, ns, row, start_col, {
+          end_col = end_col,
+          hl_group = "Search",
+          priority = label_priority + 1,
+        })
       end
     end
   end
