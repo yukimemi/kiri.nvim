@@ -201,6 +201,8 @@ end, { sort = "alphabetical" })
 
 Matcher, sorter, file discovery and history settings are shared with kiri through teravars. See the [engine configuration](https://github.com/yukimemi/kiri#configuration). Per-picker options override the shared settings. The plugin and engine can be upgraded independently as long as their protocol versions match.
 
+With kiri 0.11.0 or newer, the plugin also renders the worker's styled label parts. Configure them in the same `[pickers.<name>.display_parts]` tables as in the terminal picker. The `accent` and `muted` styles use the `KiriLabelAccent` and `KiriLabelMuted` highlight groups, which default to `Special` and `Comment`. Override those groups in your colorscheme if desired. Search matches take precedence over the label colors, and older workers still display plain labels.
+
 ### `vim.ui.select`
 
 Enable Kiri for Neovim's built-in selection UI (including LSP code actions and
