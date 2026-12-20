@@ -179,6 +179,8 @@ function M.start(opts, on_event, on_error)
         self.ready = true
         self.resume_enabled = event.resume == true
         self.git_files_enabled = event.git_files == true
+        self.named_sources_enabled = type(event.capabilities) == "table"
+          and vim.tbl_contains(event.capabilities, "named_sources")
         local callbacks = self.ready_callbacks
         self.ready_callbacks = {}
         if not self.closing then
