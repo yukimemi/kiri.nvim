@@ -45,7 +45,14 @@ local function request(picker, message)
 end
 
 local function selection_identity(item, named)
-  return item and { value = item.value, line = item.line, column = item.column, path = named and item.path or nil }
+  return item
+      and {
+        value = item.value,
+        line = item.line,
+        column = item.column,
+        path = named and item.path or nil,
+        text = named and item.text or nil,
+      }
     or nil
 end
 
@@ -417,10 +424,14 @@ local function on_event(event)
   picker.matched = snapshot.matched
   picker.discovering = snapshot.discovering
   picker.matching = snapshot.matching
-  picker.error = type(snapshot.error) == "string" and snapshot.error or nil
+  local error_message = type(snapshot.error) == "string" and snapshot.error or nil
+  if picker.named and error_message and error_message ~= picker.error and #picker.results > 0 then
+    notify(error_message)
+  end
+  picker.error = error_message
   -- Until explicit navigation, follow the best match. Keep an explicit
   -- selection (or a restored identity) even through partial snapshots.
-  local found
+  local found, fallback
   local target = picker.resume_target
   if target or picker.selected_id ~= nil then
     for i, item in ipairs(picker.results) do
@@ -431,14 +442,22 @@ local function on_event(event)
           and item.column == target.column
           and (not picker.named or item.path == target.path)
         then
-          found = i
-          picker.selected_id = item.id
-          break
+          if not target.text or item.text == target.text then
+            found = i
+            break
+          end
+          fallback = fallback or i
         end
       elseif item.id == picker.selected_id then
         found = i
         break
       end
+    end
+  end
+  if target then
+    found = found or fallback
+    if found then
+      picker.selected_id = picker.results[found].id
     end
   end
   if target or picker.selected_id == nil then
@@ -976,7 +995,8 @@ local function named_preview(_, item)
 end
 
 ---Pick a built-in source or a source defined in the Kiri configuration.
----For configured sources, opts.on_select receives the selected value and match.
+---For configured sources, opts.on_select receives the absolute path for file
+---targets (otherwise the original text), and the match including its label.
 function M.source(name, opts)
   assert(type(name) == "string" and name ~= "", "kiri source name must be a nonempty string")
   if name == "files" then

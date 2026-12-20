@@ -59,7 +59,7 @@ local function with_worker(run)
       end
     end
   end
-  local function snapshot(...)
+  local function snapshot_with_error(error_message, ...)
     local results = { ... }
     for i, result in ipairs(results) do
       result.id, result.ranges = i, {}
@@ -69,8 +69,11 @@ local function with_worker(run)
       type = "snapshot",
       session_id = opened.session_id,
       revision = opened.revision,
-      snapshot = { candidates = #results, matched = #results, results = results },
+      snapshot = { candidates = #results, matched = #results, results = results, error = error_message },
     })
+  end
+  local function snapshot(...)
+    snapshot_with_error(nil, ...)
   end
   local function press(key)
     for _, map in ipairs(api.nvim_buf_get_keymap(api.nvim_get_current_buf(), "n")) do
@@ -82,7 +85,7 @@ local function with_worker(run)
     error("missing picker mapping " .. key)
   end
   local ok, err = xpcall(function()
-    run(kiri, worker, root, root_path, file, latest, snapshot, press, messages)
+    run(kiri, worker, root, root_path, file, latest, snapshot, press, messages, snapshot_with_error)
   end, debug.traceback)
   kiri.shutdown()
   api.nvim_set_current_buf(origin)
@@ -177,6 +180,51 @@ T["resume distinguishes a file target from matching plain text"] = function()
     results()
     press("<CR>")
     eq(api.nvim_get_current_buf(), vim.fn.bufnr(file))
+  end)
+end
+
+T["named resume prefers the selected label when multiple rows open the same file"] = function()
+  with_worker(function(kiri, worker, root, _, file, _, snapshot, press)
+    local selected
+    worker:hello(true)
+    kiri.source("notes", {
+      cwd = root,
+      preview = false,
+      on_select = function(value, item)
+        selected = { value, item.text }
+      end,
+    })
+    local function results()
+      snapshot({ text = "first", value = file, path = file }, { text = "second", value = file, path = file })
+    end
+    results()
+    press("j")
+    press("q")
+    kiri.resume()
+    results()
+    press("<CR>")
+    eq(selected, { file, "second" })
+  end)
+end
+
+T["partial command results report failure without blocking selection"] = function()
+  with_worker(function(kiri, worker, root, _, _, _, _, press, messages, snapshot_with_error)
+    local selected
+    worker:hello(true)
+    kiri.source("notes", {
+      cwd = root,
+      preview = false,
+      on_select = function(value)
+        selected = value
+      end,
+    })
+    local error_message = "source command exited with status 7"
+    for _ = 1, 2 do
+      snapshot_with_error(error_message, { text = "partial", value = "original" })
+    end
+    eq(messages, { { error_message, vim.log.levels.ERROR } })
+    press("<CR>")
+    eq(selected, "original")
   end)
 end
 
