@@ -11,7 +11,7 @@ local settings = { bin = "kiri", preview = true, initial_mode = "insert" }
 local client, active
 local last_picker
 local pending_resume, reopen_shared
-local pending_git
+local pending_open
 local previous_select
 local next_session = 0
 local style_groups = { accent = "KiriLabelAccent", muted = "KiriLabelMuted" }
@@ -44,8 +44,16 @@ local function request(picker, message)
   return send(picker.client, message)
 end
 
-local function selection_identity(item)
-  return item and { value = item.value, line = item.line, column = item.column } or nil
+local function selection_identity(item, named)
+  return item
+      and {
+        value = item.value,
+        line = item.line,
+        column = item.column,
+        path = named and item.path or nil,
+        text = named and item.text or nil,
+      }
+    or nil
 end
 
 local function no_picker()
@@ -60,7 +68,12 @@ local function close(picker, tell_worker)
   if picker.closed then
     return
   end
-  if tell_worker and picker.open_request and picker.resume and not picker.error then
+  if
+    tell_worker
+    and picker.open_request
+    and picker.resume
+    and (not picker.error or (picker.named and #picker.results > 0))
+  then
     local state = picker.resume
     local query = picker.query
     if api.nvim_buf_is_valid(picker.prompt_buf) then
@@ -69,7 +82,8 @@ local function close(picker, tell_worker)
     state.opts.query = query
     state.opts.preview = picker.show_preview
     local pending = (picker.discovering or picker.matching) and picker.resume_target
-    state.selected = query == picker.query and selection_identity(pending or picker.results[picker.index]) or nil
+    state.selected = query == picker.query and selection_identity(pending or picker.results[picker.index], picker.named)
+      or nil
     last_picker = state
     if shared_resume_source(state.source) then
       local connection = picker.client
@@ -415,23 +429,41 @@ local function on_event(event)
   picker.matched = snapshot.matched
   picker.discovering = snapshot.discovering
   picker.matching = snapshot.matching
-  picker.error = type(snapshot.error) == "string" and snapshot.error or nil
+  local error_message = type(snapshot.error) == "string" and snapshot.error or nil
+  if picker.named and error_message and error_message ~= picker.reported_source_error and #picker.results > 0 then
+    picker.reported_source_error = error_message
+    notify(error_message)
+  end
+  picker.error = error_message
   -- Until explicit navigation, follow the best match. Keep an explicit
   -- selection (or a restored identity) even through partial snapshots.
-  local found
+  local found, fallback
   local target = picker.resume_target
   if target or picker.selected_id ~= nil then
     for i, item in ipairs(picker.results) do
       if target then
-        if item.value == target.value and item.line == target.line and item.column == target.column then
-          found = i
-          picker.selected_id = item.id
-          break
+        if
+          item.value == target.value
+          and item.line == target.line
+          and item.column == target.column
+          and (not picker.named or item.path == target.path)
+        then
+          if not target.text or item.text == target.text then
+            found = i
+            break
+          end
+          fallback = fallback or i
         end
       elseif item.id == picker.selected_id then
         found = i
         break
       end
+    end
+  end
+  if target then
+    found = found or fallback
+    if found then
+      picker.selected_id = picker.results[found].id
     end
   end
   if target or picker.selected_id == nil then
@@ -460,7 +492,7 @@ local function connect()
       close(active, false)
     end
     pending_resume = nil
-    pending_git = nil
+    pending_open = nil
     client = nil
     notify(message)
   end)
@@ -543,7 +575,7 @@ end
 
 local function open(source, action, opts, on_cancel, resume_target, resolve_target)
   pending_resume = nil
-  pending_git = nil
+  pending_open = nil
   local connection = connect()
   if not connection then
     if on_cancel then
@@ -551,13 +583,13 @@ local function open(source, action, opts, on_cancel, resume_target, resolve_targ
     end
     return
   end
-  if source.type == "git_files" then
+  if source.type == "git_files" or source.type == "named" then
     if not connection.ready then
       local token, origin = {}, api.nvim_get_current_win()
-      pending_git = token
+      pending_open = token
       connection:when_ready(function()
-        if pending_git == token then
-          pending_git = nil
+        if pending_open == token then
+          pending_open = nil
           if api.nvim_get_current_win() == origin then
             open(source, action, opts, on_cancel, resume_target, resolve_target)
           end
@@ -565,8 +597,12 @@ local function open(source, action, opts, on_cancel, resume_target, resolve_targ
       end)
       return
     end
-    if not connection.git_files_enabled then
+    if source.type == "git_files" and not connection.git_files_enabled then
       notify("Update the kiri worker to use the Git files picker")
+      return
+    end
+    if source.type == "named" and not connection.named_sources_enabled then
+      notify("Update the kiri worker to use configured sources")
       return
     end
   end
@@ -575,7 +611,7 @@ local function open(source, action, opts, on_cancel, resume_target, resolve_targ
   end
   next_session = next_session + 1
   local query = (opts.query or ""):gsub("[\r\n]", " ")
-  if source.type ~= "items" then
+  if source.type == "files" or source.type == "grep" or source.type == "git_files" then
     resolve_target = file_preview
   end
   local picker = {
@@ -583,6 +619,7 @@ local function open(source, action, opts, on_cancel, resume_target, resolve_targ
     client = connection,
     origin = api.nvim_get_current_win(),
     files = source.type == "files",
+    named = source.type == "named",
     previewable = resolve_target ~= nil,
     resolve_target = resolve_target,
     grep = source.type == "grep",
@@ -768,7 +805,7 @@ end
 ---Reopen a file/grep search from the shared store, or a local custom picker.
 function M.resume()
   pending_resume = nil
-  pending_git = nil
+  pending_open = nil
   if active and active.resume then
     close(active, true)
   end
@@ -957,6 +994,42 @@ function M.git_files(opts)
   open({ type = "git_files", root = root }, open_existing_file, opts)
 end
 
+local function named_preview(_, item)
+  if type(item.path) == "string" then
+    return file_preview(item.path, item)
+  end
+end
+
+---Pick a built-in source or a source defined in the Kiri configuration.
+---For configured sources, opts.on_select receives the absolute path for file
+---targets (otherwise the original text), and the match including its label.
+function M.source(name, opts)
+  assert(type(name) == "string" and name ~= "", "kiri source name must be a nonempty string")
+  if name == "files" then
+    return M.files(opts)
+  elseif name == "grep" then
+    return M.grep(opts)
+  elseif name == "git_files" then
+    return M.git_files(opts)
+  elseif name == "stdin" then
+    notify("The stdin source is only available in the kiri terminal CLI")
+    return
+  end
+  opts = vim.tbl_extend("keep", opts or {}, { title = name })
+  local on_select = opts.on_select
+  assert(on_select == nil or type(on_select) == "function", "kiri on_select must be a function")
+  local root = vim.fn.fnamemodify(opts.cwd or vim.fn.getcwd(), ":p")
+  open({ type = "named", name = name, root = root }, function(value, item)
+    if on_select then
+      on_select(value, item)
+    elseif type(item.path) == "string" then
+      open_existing_file(item.path)
+    else
+      vim.notify("No file target for the selection", vim.log.levels.INFO, { title = "kiri" })
+    end
+  end, opts, nil, nil, named_preview)
+end
+
 ---Browse listed Neovim buffers.
 function M.buffers(opts)
   M.pick(sources.buffers(), vim.tbl_extend("keep", opts or {}, { title = "Buffers" }))
@@ -1007,7 +1080,7 @@ end
 
 function M.shutdown()
   pending_resume = nil
-  pending_git = nil
+  pending_open = nil
   if active then
     close(active, true)
   end

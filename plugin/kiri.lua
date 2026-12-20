@@ -15,6 +15,14 @@ vim.api.nvim_create_user_command("KiriGitFiles", function(command)
   require("kiri").git_files({ cwd = command.fargs[1] })
 end, { nargs = "?", complete = "dir", desc = "Find tracked Git files with kiri" })
 
+vim.api.nvim_create_user_command("KiriPick", function(command)
+  local name, root = unpack(command.fargs)
+  if #command.fargs > 2 then
+    error("Usage: KiriPick {name} [directory]")
+  end
+  require("kiri").source(name, { cwd = root })
+end, { nargs = "+", desc = "Open a named kiri source" })
+
 vim.api.nvim_create_user_command("KiriBuffers", function()
   require("kiri").buffers()
 end, { desc = "Find buffers with kiri" })

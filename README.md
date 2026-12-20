@@ -160,8 +160,8 @@ with `:KiriResume`. Older protocol v2 workers, or workers with
 `[history] resume = false` or `enabled = false`, resume within the current
 Neovim session only.
 
-Custom item pickers and their callbacks remain local to Neovim. If the last
-picker in this instance was a custom item picker, it takes precedence over
+Configured sources and custom item pickers resume within Neovim only. If
+the last picker in this instance was one of those, it takes precedence over
 the shared search. `vim.ui.select` requests are one-shot and do not replace
 the last resumable picker.
 
@@ -237,7 +237,42 @@ To limit diagnostics to the current buffer, pass `{ bufnr = 0 }`. Pass
 preview and jump to the diagnostic location. Modified buffers are previewed
 from memory, not from disk.
 
-### Custom sources
+### Shared named sources
+
+Define a source in the Kiri configuration to use it from both the terminal
+and Neovim. For example, to read paths from a line-delimited list:
+
+```toml
+[sources.notes]
+kind = "path_list"
+file = "notes.list"
+
+[pickers.notes.sorter]
+empty_query_order = "alphabetical:asc"
+```
+
+Use `kiri pick notes` in a terminal, `:KiriPick notes [directory]` in Neovim,
+or `require("kiri").source("notes", { cwd = "/path/to/project" })` in Lua.
+The directory defaults to Neovim's current working directory. Search, sort
+and label settings come from `[pickers.notes]`; Lua can override the usual
+per-picker search and window options. A `command` source uses `argv` and
+prints one JSON object per line, with a `path`, `text`, or both. Only a
+`path` makes the entry previewable and opens the file on `<CR>`. With a
+text-only entry, `<CR>` reports that there is no file target.
+
+To handle selections yourself, pass an `on_select(value, match)` callback
+in the Lua options for a configured source. `value` is the resolved
+file path for entries with a `path`, or the original text for plain entries.
+The match also contains the displayed label (`match.text`) and, for file
+entries, `match.path`. A callback replaces opening the file, but does not
+disable file preview.
+
+Configured sources need a worker that supports named sources. `files`,
+`grep` and `git_files` also work with `:KiriPick` and `source()` and have
+the same behavior and worker requirements as their dedicated APIs. `stdin`
+is only available in the terminal CLI.
+
+### Custom items
 
 Collect candidates however you like: a Neovim API, another plugin, or a
 one-shot command run with `vim.system`. Pass the resulting list to `pick()`:
@@ -277,6 +312,7 @@ For the standalone Neovim tests, clone mini.nvim into `deps/mini.nvim` and run:
 nvim -u NONE -l scripts/run_tests.lua tests/test_startup.lua
 nvim -u NONE -l scripts/run_tests.lua tests/test_layout.lua
 nvim -u NONE -l scripts/run_tests.lua tests/test_preview.lua
+nvim -u NONE -l scripts/run_tests.lua tests/test_named_sources.lua
 ```
 
 For the end-to-end smoke test, first build the Rust worker in the separate `kiri` repository, then put its executable on PATH or set `KIRI_BIN` to its absolute path:
@@ -291,6 +327,12 @@ To exercise a Git index larger than a protocol frame:
 
 ```sh
 nvim --headless -u NONE --cmd "set rtp+=." -l tests/git_files_smoke.lua
+```
+
+To exercise a configured source with a worker that supports named sources:
+
+```sh
+nvim --headless -u NONE --cmd "set rtp+=." -l tests/named_sources_smoke.lua
 ```
 
 To exercise shared resume with a worker that supports it, also run:
