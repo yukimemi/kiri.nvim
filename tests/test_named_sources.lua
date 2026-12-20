@@ -207,8 +207,8 @@ T["named resume prefers the selected label when multiple rows open the same file
   end)
 end
 
-T["partial command results report failure without blocking selection"] = function()
-  with_worker(function(kiri, worker, root, _, _, _, _, press, messages, snapshot_with_error)
+T["partial command results report failure once per session and can be resumed"] = function()
+  with_worker(function(kiri, worker, root, _, _, latest, snapshot, press, messages, snapshot_with_error)
     local selected
     worker:hello(true)
     kiri.source("notes", {
@@ -219,10 +219,16 @@ T["partial command results report failure without blocking selection"] = functio
       end,
     })
     local error_message = "source command exited with status 7"
-    for _ = 1, 2 do
-      snapshot_with_error(error_message, { text = "partial", value = "original" })
-    end
+    local item = { text = "partial", value = "original" }
+    snapshot_with_error(error_message, item)
+    snapshot(item)
+    snapshot_with_error(error_message, item)
     eq(messages, { { error_message, vim.log.levels.ERROR } })
+    local session = latest("open").session_id
+    press("q")
+    kiri.resume()
+    assert(latest("open").session_id ~= session)
+    snapshot_with_error(error_message, item)
     press("<CR>")
     eq(selected, "original")
   end)

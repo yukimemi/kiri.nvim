@@ -68,7 +68,12 @@ local function close(picker, tell_worker)
   if picker.closed then
     return
   end
-  if tell_worker and picker.open_request and picker.resume and not picker.error then
+  if
+    tell_worker
+    and picker.open_request
+    and picker.resume
+    and (not picker.error or (picker.named and #picker.results > 0))
+  then
     local state = picker.resume
     local query = picker.query
     if api.nvim_buf_is_valid(picker.prompt_buf) then
@@ -425,7 +430,8 @@ local function on_event(event)
   picker.discovering = snapshot.discovering
   picker.matching = snapshot.matching
   local error_message = type(snapshot.error) == "string" and snapshot.error or nil
-  if picker.named and error_message and error_message ~= picker.error and #picker.results > 0 then
+  if picker.named and error_message and error_message ~= picker.reported_source_error and #picker.results > 0 then
+    picker.reported_source_error = error_message
     notify(error_message)
   end
   picker.error = error_message
